@@ -1194,12 +1194,17 @@ function main() {
     fail('dist/admin/index.html is missing meta robots noindex');
   }
 
-  // 10. Verify sitemap.xml, robots.txt, and llms.txt
+  // 10. Verify sitemap-index.xml, per-language sitemaps, robots.txt, and llms.txt
+  const sitemapIndexPath = path.join(DIST_DIR, 'sitemap-index.xml');
   const sitemapPath = path.join(DIST_DIR, 'sitemap.xml');
   const robotsPath = path.join(DIST_DIR, 'robots.txt');
   const llmsPath = path.join(DIST_DIR, 'llms.txt');
-  if (!fs.existsSync(sitemapPath) || !fs.existsSync(robotsPath)) {
-    fail('Missing dist/sitemap.xml or dist/robots.txt');
+  if (
+    !fs.existsSync(sitemapIndexPath) ||
+    !fs.existsSync(sitemapPath) ||
+    !fs.existsSync(robotsPath)
+  ) {
+    fail('Missing dist/sitemap-index.xml, dist/sitemap.xml, or dist/robots.txt');
   }
   if (!fs.existsSync(llmsPath)) {
     fail('Missing dist/llms.txt');
@@ -1208,33 +1213,100 @@ function main() {
   if (!llmsTxt.startsWith('# VIDNEX') || !llmsTxt.includes(`${SITE_URL}/`)) {
     fail('dist/llms.txt is invalid or missing # VIDNEX / absolute URLs');
   }
-  const sitemapXml = fs.readFileSync(sitemapPath, 'utf8');
-  if (sitemapXml.includes('/admin') || sitemapXml.includes('/api/')) {
-    fail('dist/sitemap.xml must not contain /admin or /api/');
+
+  const robotsTxt = fs.readFileSync(robotsPath, 'utf8');
+  const expectedRobotsSitemap = `Sitemap: ${SITE_URL}/sitemap-index.xml`;
+  if (!robotsTxt.includes(expectedRobotsSitemap)) {
+    fail(`dist/robots.txt must declare "${expectedRobotsSitemap}"`);
   }
-  const locMatches = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  const locCount = locMatches.length;
-  if (locCount !== routes.length) {
+
+  const sitemapIndexXml = fs.readFileSync(sitemapIndexPath, 'utf8');
+  if (
+    !sitemapIndexXml.includes('<sitemapindex') ||
+    sitemapIndexXml.includes('/admin') ||
+    sitemapIndexXml.includes('/api/')
+  ) {
+    fail('dist/sitemap-index.xml is invalid or contains /admin or /api/');
+  }
+
+  const indexLocs = [
+    ...sitemapIndexXml.matchAll(/<loc>([^<]+)<\/loc>/g),
+  ].map((m) => m[1]);
+  if (indexLocs.length !== SUPPORTED_LOCALES.length) {
     fail(
-      `dist/sitemap.xml has ${locCount} <loc> entries, expected ${routes.length}`
+      `dist/sitemap-index.xml has ${indexLocs.length} child sitemaps, expected ${SUPPORTED_LOCALES.length}`
     );
   }
-  for (const locUrl of locMatches) {
-    const parsedLoc = new URL(locUrl);
-    if (parsedLoc.pathname !== '/' && parsedLoc.pathname.endsWith('/')) {
-      fail(`dist/sitemap.xml has trailing slash on non-root <loc>: ${locUrl}`);
+
+  const allLocaleLocsSeen = new Set();
+  let totalLocCount = 0;
+
+  for (const locCode of SUPPORTED_LOCALES) {
+    const expectedChildUrl = `${SITE_URL}/sitemap-${locCode}.xml`;
+    if (!indexLocs.includes(expectedChildUrl)) {
+      fail(
+        `dist/sitemap-index.xml is missing child sitemap "${expectedChildUrl}"`
+      );
     }
-    if (parsedLoc.pathname === '/' && !locUrl.endsWith('/')) {
-      fail(`dist/sitemap.xml missing trailing slash on root <loc>: ${locUrl}`);
+    const childPath = path.join(DIST_DIR, `sitemap-${locCode}.xml`);
+    if (!fs.existsSync(childPath)) {
+      fail(`Missing per-language sitemap dist/sitemap-${locCode}.xml`);
+    }
+    const childXml = fs.readFileSync(childPath, 'utf8');
+    if (
+      !childXml.includes('<urlset') ||
+      childXml.includes('/admin') ||
+      childXml.includes('/api/')
+    ) {
+      fail(`dist/sitemap-${locCode}.xml is invalid or contains /admin or /api/`);
+    }
+
+    const expectedLocaleRoutes = routes.filter((r) => r.locale === locCode);
+    const childLocs = [...childXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+      (m) => m[1]
+    );
+    if (childLocs.length !== expectedLocaleRoutes.length) {
+      fail(
+        `dist/sitemap-${locCode}.xml has ${childLocs.length} <loc> entries, expected ${expectedLocaleRoutes.length}`
+      );
+    }
+
+    for (const locUrl of childLocs) {
+      const parsedLoc = new URL(locUrl);
+      if (parsedLoc.pathname !== '/' && parsedLoc.pathname.endsWith('/')) {
+        fail(
+          `dist/sitemap-${locCode}.xml has trailing slash on non-root <loc>: ${locUrl}`
+        );
+      }
+      if (parsedLoc.pathname === '/' && !locUrl.endsWith('/')) {
+        fail(
+          `dist/sitemap-${locCode}.xml missing trailing slash on root <loc>: ${locUrl}`
+        );
+      }
+      if (allLocaleLocsSeen.has(locUrl)) {
+        fail(`Duplicate <loc> across language sitemaps: ${locUrl}`);
+      }
+      allLocaleLocsSeen.add(locUrl);
+      totalLocCount++;
+    }
+
+    const xhtmlMatches = [
+      ...childXml.matchAll(/<xhtml:link[^>]+href="([^"]+)"/g),
+    ].map((m) => m[1]);
+    for (const xhtmlUrl of xhtmlMatches) {
+      const parsedXhtml = new URL(xhtmlUrl);
+      if (parsedXhtml.pathname !== '/' && parsedXhtml.pathname.endsWith('/')) {
+        fail(
+          `dist/sitemap-${locCode}.xml has trailing slash on non-root xhtml:link: ${xhtmlUrl}`
+        );
+      }
     }
   }
 
-  const xhtmlMatches = [...sitemapXml.matchAll(/<xhtml:link[^>]+href="([^"]+)"/g)].map((m) => m[1]);
-  for (const xhtmlUrl of xhtmlMatches) {
-    const parsedXhtml = new URL(xhtmlUrl);
-    if (parsedXhtml.pathname !== '/' && parsedXhtml.pathname.endsWith('/')) {
-      fail(`dist/sitemap.xml has trailing slash on non-root xhtml:link: ${xhtmlUrl}`);
-    }
+  if (totalLocCount !== routes.length) {
+    fail(
+      `Per-language sitemaps total ${totalLocCount} <loc> entries, expected ${routes.length}`
+    );
   }
 
   console.log('==========================================================');
@@ -1271,7 +1343,9 @@ function main() {
   console.log(
     `  • ${totalLinksChecked} HTML internal <a href> links + ${dataLinksChecked} data/locale/legal links verified (0 broken)`
   );
-  console.log(`  • sitemap.xml (${locCount} URLs), robots.txt & llms.txt validated`);
+  console.log(
+    `  • sitemap-index.xml (${SUPPORTED_LOCALES.length} language sitemaps, ${totalLocCount} URLs), robots.txt & llms.txt validated`
+  );
   console.log('==========================================================');
 }
 

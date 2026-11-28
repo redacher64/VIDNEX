@@ -35,5 +35,5 @@ Allow: /
 Disallow: /admin
 Disallow: /api/
 
-Sitemap: https://vidnex.space/sitemap.xml
+Sitemap: https://vidnex.space/sitemap-index.xml
 # LLMs Synthesis: https://vidnex.space/llms.txt

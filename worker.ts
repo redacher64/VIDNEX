@@ -15,6 +15,10 @@ import {
 } from './functions/api/stories.ts';
 import { onRequestGet as publicConfigGet } from './functions/api/public-config.ts';
 import {
+  onRequestGet as turnstileVerifyGet,
+  onRequestPost as turnstileVerifyPost,
+} from './functions/api/turnstile-verify.ts';
+import {
   onRequestPost as visitPost,
   onRequestOptions as visitOptions,
 } from './functions/api/visit.ts';
@@ -122,6 +126,16 @@ async function routeInner(
   if (pathname === '/api/public-config') {
     if (request.method === 'GET') {
       return publicConfigGet({ request, env });
+    }
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  if (pathname === '/api/turnstile-verify') {
+    if (request.method === 'GET') {
+      return turnstileVerifyGet({ request, env, ctx });
+    }
+    if (request.method === 'POST') {
+      return turnstileVerifyPost({ request, env, ctx });
     }
     return new Response('Method Not Allowed', { status: 405 });
   }
@@ -285,7 +299,10 @@ async function routeInner(
           headers,
         });
       }
-      if (pathname === '/sitemap.xml') {
+      if (
+        pathname === '/sitemap.xml' ||
+        /^\/sitemap-[a-z0-9-]+\.xml$/i.test(pathname)
+      ) {
         const headers = new Headers(response.headers);
         headers.set('Content-Type', 'application/xml; charset=utf-8');
         return new Response(response.body, {

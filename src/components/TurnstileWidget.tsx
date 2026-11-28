@@ -7,6 +7,7 @@ interface TurnstileInstance {
       sitekey: string;
       action?: string;
       theme?: 'light' | 'dark' | 'auto';
+      appearance?: 'always' | 'execute' | 'interaction-only';
       callback?: (token: string) => void;
       'expired-callback'?: () => void;
       'error-callback'?: () => void;
@@ -63,6 +64,7 @@ interface TurnstileWidgetProps {
   siteKey: string;
   action: string;
   theme?: 'light' | 'dark' | 'auto';
+  appearance?: 'always' | 'execute' | 'interaction-only';
   resetKey?: number;
   onTokenChange: (token: string | null) => void;
   className?: string;
@@ -72,6 +74,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
   siteKey,
   action,
   theme = 'auto',
+  appearance = 'interaction-only',
   resetKey = 0,
   onTokenChange,
   className = '',
@@ -101,6 +104,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
           sitekey: cleanKey,
           action,
           theme,
+          appearance,
           callback: (token: string) => {
             onTokenChangeRef.current(token || null);
           },
@@ -127,7 +131,7 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
         widgetIdRef.current = null;
       }
     };
-  }, [siteKey, action, theme]);
+  }, [siteKey, action, theme, appearance]);
 
   useEffect(() => {
     if (resetKey <= 0) return;
@@ -145,11 +149,14 @@ export const TurnstileWidget: React.FC<TurnstileWidgetProps> = ({
     return null;
   }
 
+  const heightClass = appearance === 'always' ? 'min-h-[65px]' : 'min-h-0';
+
   return (
     <div
       ref={containerRef}
       data-turnstile-action={action}
-      className={`min-h-[65px] flex items-center justify-center ${className}`}
+      data-turnstile-appearance={appearance}
+      className={`${heightClass} flex items-center justify-center ${className}`}
     />
   );
 };

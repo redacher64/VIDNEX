@@ -1,15 +1,26 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker.ts';
-import { createMemoryD1Database, type AdminEnv } from '../functions/_lib/db.ts';
+import {
+  createMemoryD1Database,
+  hashIpAddress,
+  type AdminEnv,
+} from '../functions/_lib/db.ts';
 import {
   resetD1RateLimitFallback,
   resetRateLimitBuckets,
 } from '../functions/_lib/ratelimit.ts';
 import {
+  markIpSuspect,
   MAX_EXTRACT_URL_LENGTH,
   resetSecurityMemoryState,
 } from '../functions/_lib/security.ts';
+import {
+  createTurnstilePassCookieValue,
+  TURNSTILE_PASS_COOKIE_NAME,
+  TURNSTILE_PASS_TTL_MS,
+  verifyTurnstilePassCookie,
+} from '../functions/_lib/turnstile.ts';
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
@@ -213,48 +224,14 @@ describe('VIDNEX Anti-Spam, Rate Limit, Turnstile, Filtering & Auto-Block Suite'
     assert.ok(Number(fourth.headers.get('Retry-After')) >= 1);
   });
 
-  it('3. Turnstile temporary bypass by default + server-side verification when enabled', async () => {
+  it('3. Turnstile re-enabled: invisible /api/turnstile-verify HMAC 45m cookie, <=5/min cookie pass, >5/min & suspect_ips escalation, and form verification', async () => {
     const db = createMemoryD1Database();
 
-    // Default state (TURNSTILE_TEMPORARILY_DISABLED = true): hidden in public-config and bypassed server-side
-    const disabledEnv = makeEnv(db, {
-      TURNSTILE_SECRET: 'turnstile-test-secret-key',
-      TURNSTILE_SITE_KEY: '0x4AAAAAAATestSiteKey',
-      TURNSTILE_HOSTNAMES: 'vidnex.space',
-    });
-    const disabledCfgRes = await worker.fetch(
-      new Request('https://vidnex.space/api/public-config'),
-      disabledEnv
-    );
-    const disabledCfgJson: any = await disabledCfgRes.json();
-    assert.equal(disabledCfgJson.turnstile_enabled, false);
-    assert.equal(disabledCfgJson.turnstile_site_key, '');
-    assert.equal(JSON.stringify(disabledCfgJson).includes('turnstile-test-secret-key'), false);
-
-    const bypassContactRes = await worker.fetch(
-      new Request('https://vidnex.space/api/contact', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'CF-Connecting-IP': '203.0.113.29',
-          'User-Agent': BROWSER_UA,
-        },
-        body: JSON.stringify({
-          name: 'Bypass User',
-          email: 'bypass@example.com',
-          message: 'Temporary Turnstile bypass submission works cleanly.',
-        }),
-      }),
-      disabledEnv
-    );
-    assert.equal(bypassContactRes.status, 200);
-
-    // Re-enabled state (TURNSTILE_FORCE_ENABLE = 'true'): full fail-closed verification
+    // Re-enabled by default (no TURNSTILE_FORCE_ENABLE needed)
     const env = makeEnv(db, {
       TURNSTILE_SECRET: 'turnstile-test-secret-key',
       TURNSTILE_SITE_KEY: '0x4AAAAAAATestSiteKey',
       TURNSTILE_HOSTNAMES: 'vidnex.space',
-      TURNSTILE_FORCE_ENABLE: 'true',
     });
 
     // Public config exposes sitekey + flag, NEVER the secret
@@ -267,7 +244,24 @@ describe('VIDNEX Anti-Spam, Rate Limit, Turnstile, Filtering & Auto-Block Suite'
     assert.equal(cfgJson.turnstile_site_key, '0x4AAAAAAATestSiteKey');
     assert.equal(JSON.stringify(cfgJson).includes('turnstile-test-secret-key'), false);
 
-    // Missing token on /api/extract => 403 TURNSTILE_REQUIRED
+    // GET /api/turnstile-verify before cookie => not verified yet, no forced visible challenge
+    const initialStatusRes = await worker.fetch(
+      new Request('https://vidnex.space/api/turnstile-verify', {
+        headers: {
+          'CF-Connecting-IP': '203.0.113.30',
+          'User-Agent': BROWSER_UA,
+        },
+      }),
+      env
+    );
+    assert.equal(initialStatusRes.status, 200);
+    const initialStatus: any = await initialStatusRes.json();
+    assert.equal(initialStatus.enabled, true);
+    assert.equal(initialStatus.verified, false);
+    assert.equal(initialStatus.challengeRequired, false);
+    assert.equal(initialStatus.reason, 'cookie_missing');
+
+    // Missing cookie AND missing token on /api/extract => 403 TURNSTILE_REQUIRED (cookie_missing)
     const missingTokenRes = await worker.fetch(
       new Request(
         'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453675',
@@ -283,10 +277,247 @@ describe('VIDNEX Anti-Spam, Rate Limit, Turnstile, Filtering & Auto-Block Suite'
     assert.equal(missingTokenRes.status, 403);
     const missingJson: any = await missingTokenRes.json();
     assert.equal(missingJson.error?.code, 'TURNSTILE_REQUIRED');
+    assert.equal(missingJson.challengeRequired, true);
+    assert.equal(missingJson.reason, 'cookie_missing');
 
     const origFetch = globalThis.fetch;
     try {
-      // Invalid token rejected by siteverify
+      let siteverifyCalls = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = typeof input === 'string' ? input : input.toString();
+        if (u.includes('challenges.cloudflare.com/turnstile/v0/siteverify')) {
+          siteverifyCalls++;
+          const params = new URLSearchParams(String(init?.body || ''));
+          const tok = params.get('response');
+          if (tok === 'valid-invisible-token' || tok === 'valid-burst-token' || tok === 'valid-suspect-token') {
+            return new Response(
+              JSON.stringify({
+                success: true,
+                action: 'extract',
+                hostname: 'vidnex.space',
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response(
+            JSON.stringify({ success: false, 'error-codes': ['invalid-input-response'] }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (u.includes('tikwm.com/api')) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              data: {
+                id: '7106594312292453675',
+                title: 'Sample TikTok',
+                duration: 12,
+                cover: 'https://p16-sign-sg.tiktokcdn.com/cover.jpg',
+                play: 'https://v16-webapp-prime.tiktok.com/video.mp4',
+                hdplay: 'https://v16-webapp-prime.tiktok.com/video-hd.mp4',
+                author: { unique_id: 'tiktok', nickname: 'TikTok' },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        throw new Error(`Unexpected upstream fetch: ${u}`);
+      }) as typeof fetch;
+
+      // 3a. POST /api/turnstile-verify validates invisible token once & sets 45-min HMAC cookie
+      const verifyRes = await worker.fetch(
+        new Request('https://vidnex.space/api/turnstile-verify', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: 'https://vidnex.space',
+            'CF-Connecting-IP': '203.0.113.40',
+            'User-Agent': BROWSER_UA,
+          },
+          body: JSON.stringify({ token: 'valid-invisible-token' }),
+        }),
+        env
+      );
+      assert.equal(verifyRes.status, 200);
+      const setCookie = verifyRes.headers.get('Set-Cookie') || '';
+      assert.ok(setCookie.startsWith(`${TURNSTILE_PASS_COOKIE_NAME}=`));
+      assert.ok(setCookie.includes('HttpOnly'));
+      assert.ok(setCookie.includes('Secure'));
+      assert.ok(setCookie.includes('SameSite=Lax'));
+      assert.ok(setCookie.includes('Max-Age=2700'));
+      assert.equal(siteverifyCalls, 1);
+
+      const passCookiePair = setCookie.split(';')[0];
+
+      // GET /api/turnstile-verify with cookie => verified: true
+      const verifiedStatusRes = await worker.fetch(
+        new Request('https://vidnex.space/api/turnstile-verify', {
+          headers: {
+            'CF-Connecting-IP': '203.0.113.40',
+            'User-Agent': BROWSER_UA,
+            Cookie: passCookiePair,
+          },
+        }),
+        env
+      );
+      const verifiedStatus: any = await verifiedStatusRes.json();
+      assert.equal(verifiedStatus.verified, true);
+      assert.equal(verifiedStatus.challengeRequired, false);
+
+      // 3b. 5 extractions in 1 min succeed with ONLY the signed cookie (zero extra siteverify calls)
+      for (let i = 1; i <= 5; i++) {
+        const res = await worker.fetch(
+          new Request(
+            `https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/710659431229245367${i}`,
+            {
+              headers: {
+                'CF-Connecting-IP': '203.0.113.40',
+                'User-Agent': BROWSER_UA,
+                Cookie: passCookiePair,
+              },
+            }
+          ),
+          env
+        );
+        assert.equal(res.status, 200, `Extraction #${i} with valid cookie should succeed`);
+      }
+      assert.equal(siteverifyCalls, 1, 'Cookie pass should avoid extra Turnstile verifications');
+
+      // 3c. 6th extraction in 1 min (> 5/min) with cookie alone => 403 TURNSTILE_REQUIRED (rate_burst)
+      const sixthNoToken = await worker.fetch(
+        new Request(
+          'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453676',
+          {
+            headers: {
+              'CF-Connecting-IP': '203.0.113.40',
+              'User-Agent': BROWSER_UA,
+              Cookie: passCookiePair,
+            },
+          }
+        ),
+        env
+      );
+      assert.equal(sixthNoToken.status, 403);
+      const sixthJson: any = await sixthNoToken.json();
+      assert.equal(sixthJson.error?.code, 'TURNSTILE_REQUIRED');
+      assert.equal(sixthJson.challengeRequired, true);
+      assert.equal(sixthJson.reason, 'rate_burst');
+
+      // With fresh Turnstile token during burst => succeeds & refreshes Set-Cookie with private, no-store
+      const seventhWithToken = await worker.fetch(
+        new Request(
+          'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453677',
+          {
+            headers: {
+              'CF-Connecting-IP': '203.0.113.40',
+              'User-Agent': BROWSER_UA,
+              Cookie: passCookiePair,
+              'X-Turnstile-Token': 'valid-burst-token',
+            },
+          }
+        ),
+        env
+      );
+      assert.equal(seventhWithToken.status, 200);
+      assert.ok((seventhWithToken.headers.get('Set-Cookie') || '').includes('Max-Age=2700'));
+      assert.equal(seventhWithToken.headers.get('Cache-Control'), 'private, no-store');
+      assert.equal(siteverifyCalls, 2);
+
+      // 3d. Cookie bound to IP: replaying cookie from a different IP => 403 TURNSTILE_REQUIRED
+      const wrongIpRes = await worker.fetch(
+        new Request(
+          'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453678',
+          {
+            headers: {
+              'CF-Connecting-IP': '203.0.113.41',
+              'User-Agent': BROWSER_UA,
+              Cookie: passCookiePair,
+            },
+          }
+        ),
+        env
+      );
+      assert.equal(wrongIpRes.status, 403);
+
+      // 3e. Expired (> 45 min) and tampered cookies rejected
+      const nowMs = Date.now();
+      const ipHash42 = await hashIpAddress('203.0.113.42', env.IP_HASH_SALT);
+      const signedVal42 = await createTurnstilePassCookieValue(env, ipHash42, nowMs);
+      assert.ok(signedVal42);
+      const reqWithCookie42 = new Request('https://vidnex.space/api/extract', {
+        headers: { Cookie: `${TURNSTILE_PASS_COOKIE_NAME}=${signedVal42}` },
+      });
+      const validCheck42 = await verifyTurnstilePassCookie(reqWithCookie42, env, ipHash42, nowMs + 1000);
+      assert.equal(validCheck42.valid, true);
+      const expiredCheck42 = await verifyTurnstilePassCookie(
+        reqWithCookie42,
+        env,
+        ipHash42,
+        nowMs + TURNSTILE_PASS_TTL_MS + 1000
+      );
+      assert.equal(expiredCheck42.valid, false);
+      assert.equal(expiredCheck42.reason, 'expired');
+      const tamperedReq = new Request('https://vidnex.space/api/extract', {
+        headers: { Cookie: `${TURNSTILE_PASS_COOKIE_NAME}=${signedVal42.slice(0, -4)}dead` },
+      });
+      const tamperedCheck = await verifyTurnstilePassCookie(tamperedReq, env, ipHash42, nowMs + 1000);
+      assert.equal(tamperedCheck.valid, false);
+
+      // 3f. IP in suspect_ips table => cookie alone rejected (suspect_ip), fresh token accepted
+      const suspectIp = '203.0.113.45';
+      const suspectIpHash = await hashIpAddress(suspectIp, env.IP_HASH_SALT);
+      const suspectCookieVal = await createTurnstilePassCookieValue(env, suspectIpHash);
+      await markIpSuspect(env, suspectIpHash, 'manual_suspect_test');
+
+      const suspectStatusRes = await worker.fetch(
+        new Request('https://vidnex.space/api/turnstile-verify', {
+          headers: {
+            'CF-Connecting-IP': suspectIp,
+            'User-Agent': BROWSER_UA,
+            Cookie: `${TURNSTILE_PASS_COOKIE_NAME}=${suspectCookieVal}`,
+          },
+        }),
+        env
+      );
+      const suspectStatus: any = await suspectStatusRes.json();
+      assert.equal(suspectStatus.challengeRequired, true);
+      assert.equal(suspectStatus.reason, 'suspect_ip');
+
+      const suspectExtractNoToken = await worker.fetch(
+        new Request(
+          'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453679',
+          {
+            headers: {
+              'CF-Connecting-IP': suspectIp,
+              'User-Agent': BROWSER_UA,
+              Cookie: `${TURNSTILE_PASS_COOKIE_NAME}=${suspectCookieVal}`,
+            },
+          }
+        ),
+        env
+      );
+      assert.equal(suspectExtractNoToken.status, 403);
+      const suspectErrJson: any = await suspectExtractNoToken.json();
+      assert.equal(suspectErrJson.error?.code, 'TURNSTILE_REQUIRED');
+      assert.equal(suspectErrJson.reason, 'suspect_ip');
+
+      const suspectExtractWithToken = await worker.fetch(
+        new Request(
+          'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453679',
+          {
+            headers: {
+              'CF-Connecting-IP': suspectIp,
+              'User-Agent': BROWSER_UA,
+              Cookie: `${TURNSTILE_PASS_COOKIE_NAME}=${suspectCookieVal}`,
+              'X-Turnstile-Token': 'valid-suspect-token',
+            },
+          }
+        ),
+        env
+      );
+      assert.equal(suspectExtractWithToken.status, 200);
+
+      // 3g. Invalid token rejected on /api/contact
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const u = typeof input === 'string' ? input : input.toString();
         if (u.includes('challenges.cloudflare.com/turnstile/v0/siteverify')) {

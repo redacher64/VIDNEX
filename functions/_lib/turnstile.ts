@@ -5,6 +5,16 @@
  */
 
 import { type AdminEnv, getRawClientIp } from './db.ts';
+import { constantTimeEqual, parseCookieValue } from './auth.ts';
+
+export const TURNSTILE_PASS_COOKIE_NAME = 'vidnex_ts_pass';
+export const TURNSTILE_PASS_TTL_MS = 45 * 60 * 1000; // 45 minutes
+export const TURNSTILE_PASS_MAX_AGE_SEC = 45 * 60; // 2700 secondes
+
+export type TurnstileChallengeReason =
+  | 'cookie_missing'
+  | 'rate_burst'
+  | 'suspect_ip';
 
 export interface TurnstileVerifyResult {
   ok: boolean;
@@ -20,11 +30,9 @@ interface SiteverifyPayload {
 }
 
 /**
- * Interrupteur temporaire pour masquer/désactiver Cloudflare Turnstile
- * sans supprimer l'intégration. Repasser à `false` pour réactiver.
- * Peut aussi être forcé ponctuellement via `env.TURNSTILE_FORCE_ENABLE === 'true'`.
+ * Turnstile réactivé (mode invisible `interaction-only` + cookie signé HMAC 45 min).
  */
-export const TURNSTILE_TEMPORARILY_DISABLED = true;
+export const TURNSTILE_TEMPORARILY_DISABLED = false;
 
 export function isTurnstileTemporarilyDisabled(env?: AdminEnv): boolean {
   if (!TURNSTILE_TEMPORARILY_DISABLED) return false;
@@ -44,6 +52,128 @@ export function isTurnstileEnabled(env?: AdminEnv): boolean {
   return Boolean(getTurnstileSecret(env) && getTurnstileSiteKey(env));
 }
 
+function getTurnstileCookieSigningSecret(env?: AdminEnv): string {
+  const raw = String(
+    env?.TURNSTILE_COOKIE_SECRET ||
+      env?.SESSION_SECRET ||
+      getTurnstileSecret(env) ||
+      ''
+  ).trim();
+  if (!raw) return '';
+  return `vidnex-ts-pass-v1:${raw}`;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function signTurnstilePassPayload(
+  payload: string,
+  secret: string
+): Promise<string> {
+  const enc = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', cryptoKey, enc.encode(payload));
+  return bytesToHex(new Uint8Array(sig));
+}
+
+/**
+ * Génère la valeur signée HMAC-SHA256 du cookie de passe Turnstile (durée 45 min),
+ * liée à l'IP hachée du visiteur : `ts1.<ipHash>.<expTs>.<nonce>.<hmacHex>`.
+ */
+export async function createTurnstilePassCookieValue(
+  env: AdminEnv | undefined,
+  ipHash: string,
+  nowMs: number = Date.now()
+): Promise<string | null> {
+  const signingSecret = getTurnstileCookieSigningSecret(env);
+  const cleanIpHash = String(ipHash || '').trim();
+  if (!signingSecret || !cleanIpHash) return null;
+
+  const expTs = nowMs + TURNSTILE_PASS_TTL_MS;
+  const randomBytes = new Uint8Array(12);
+  crypto.getRandomValues(randomBytes);
+  const nonce = bytesToHex(randomBytes);
+  const payload = `ts1.${cleanIpHash}.${expTs}.${nonce}`;
+  const signature = await signTurnstilePassPayload(payload, signingSecret);
+  return `${payload}.${signature}`;
+}
+
+/**
+ * Vérifie la signature HMAC-SHA256, l'expiration (45 min) et l'IP liée du cookie `vidnex_ts_pass`.
+ */
+export async function verifyTurnstilePassCookie(
+  request: Request,
+  env: AdminEnv | undefined,
+  ipHash: string,
+  nowMs: number = Date.now()
+): Promise<{
+  valid: boolean;
+  reason?: 'missing' | 'invalid' | 'expired' | 'ip_mismatch';
+  expTs?: number;
+}> {
+  const signingSecret = getTurnstileCookieSigningSecret(env);
+  if (!signingSecret) {
+    return { valid: false, reason: 'invalid' };
+  }
+
+  const rawCookie = parseCookieValue(
+    request.headers.get('Cookie'),
+    TURNSTILE_PASS_COOKIE_NAME
+  );
+  if (!rawCookie) {
+    return { valid: false, reason: 'missing' };
+  }
+
+  const parts = rawCookie.split('.');
+  if (parts.length !== 5) {
+    return { valid: false, reason: 'invalid' };
+  }
+
+  const [version, cookieIpHash, expStr, nonce, providedSig] = parts;
+  if (version !== 'ts1' || !cookieIpHash || !nonce || !providedSig) {
+    return { valid: false, reason: 'invalid' };
+  }
+
+  const expTs = Number(expStr);
+  if (!Number.isFinite(expTs) || expTs <= 0) {
+    return { valid: false, reason: 'invalid' };
+  }
+  if (nowMs > expTs) {
+    return { valid: false, reason: 'expired' };
+  }
+
+  const payload = `${version}.${cookieIpHash}.${expStr}.${nonce}`;
+  const expectedSig = await signTurnstilePassPayload(payload, signingSecret);
+  const sigMatches = await constantTimeEqual(providedSig, expectedSig);
+  if (!sigMatches) {
+    return { valid: false, reason: 'invalid' };
+  }
+
+  const cleanIpHash = String(ipHash || '').trim();
+  const ipMatches = await constantTimeEqual(cookieIpHash, cleanIpHash);
+  if (!ipMatches) {
+    return { valid: false, reason: 'ip_mismatch' };
+  }
+
+  return { valid: true, expTs };
+}
+
+/**
+ * Construit l'en-tête `Set-Cookie` sécurisé (HttpOnly, Secure, SameSite=Lax, 45 min).
+ */
+export function buildTurnstilePassSetCookieHeader(cookieValue: string): string {
+  return `${TURNSTILE_PASS_COOKIE_NAME}=${cookieValue}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${TURNSTILE_PASS_MAX_AGE_SEC}`;
+}
+
 export function extractTurnstileTokenFromRequest(
   request: Request,
   body?: Record<string, unknown> | null
@@ -60,6 +190,10 @@ export function extractTurnstileTokenFromRequest(
     const altToken = body['turnstileToken'];
     if (typeof altToken === 'string' && altToken.trim()) {
       return altToken.trim();
+    }
+    const directToken = body['token'];
+    if (typeof directToken === 'string' && directToken.trim()) {
+      return directToken.trim();
     }
   }
   try {

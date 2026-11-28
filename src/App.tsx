@@ -21,6 +21,8 @@ import {
   PlatformId,
 } from './utils/urlDetector.ts';
 import {
+  checkTurnstileSession,
+  exchangeTurnstileToken,
   ExtractionError,
   extractMediaFromUrl,
   MediaResult,
@@ -144,6 +146,11 @@ export function App({ initialPath }: AppProps = {}) {
   );
   const [mediaResult, setMediaResult] = useState<MediaResult | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+  const [turnstileSessionVerified, setTurnstileSessionVerified] =
+    useState(false);
+  const [turnstileChallengeVisible, setTurnstileChallengeVisible] =
+    useState(false);
+  const [turnstileSessionChecked, setTurnstileSessionChecked] = useState(false);
   const [lastRequest, setLastRequest] = useState<{
     url: string;
     detected: DetectedUrlInfo;
@@ -188,6 +195,60 @@ export function App({ initialPath }: AppProps = {}) {
       setPublicConfig({ ...cfg });
     });
   }, [isAdmin]);
+
+  // Vérifie une seule fois au chargement si un cookie signé Turnstile (45 min) est déjà actif
+  useEffect(() => {
+    if (
+      isAdmin ||
+      initialPath ||
+      typeof window === 'undefined' ||
+      !publicConfig.turnstile_enabled ||
+      !publicConfig.turnstile_site_key
+    ) {
+      return;
+    }
+    let cancelled = false;
+    checkTurnstileSession().then((status) => {
+      if (cancelled) return;
+      setTurnstileSessionChecked(true);
+      if (!status || !status.enabled) {
+        setTurnstileSessionVerified(true);
+        setTurnstileChallengeVisible(false);
+        return;
+      }
+      if (status.challengeRequired) {
+        setTurnstileSessionVerified(false);
+        setTurnstileChallengeVisible(true);
+      } else if (status.verified) {
+        setTurnstileSessionVerified(true);
+        setTurnstileChallengeVisible(false);
+      } else {
+        // Aucun cookie encore : exécute Turnstile en mode invisible (interaction-only) une fois
+        setTurnstileSessionVerified(false);
+        setTurnstileChallengeVisible(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isAdmin,
+    initialPath,
+    publicConfig.turnstile_enabled,
+    publicConfig.turnstile_site_key,
+  ]);
+
+  const handleInvisibleTurnstileToken = useCallback(
+    async (token: string | null) => {
+      if (!token) return;
+      const res = await exchangeTurnstileToken(token);
+      if (res.ok && res.verified) {
+        setTurnstileSessionVerified(true);
+        setTurnstileChallengeVisible(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (isAdmin || typeof window === 'undefined') return;
@@ -430,19 +491,28 @@ export function App({ initialPath }: AppProps = {}) {
           turnstileToken
         );
         setMediaResult(result);
+        if (turnstileToken) {
+          setTurnstileSessionVerified(true);
+          setTurnstileChallengeVisible(false);
+          setTurnstileResetKey((k) => k + 1);
+        }
       } catch (err) {
         setMediaResult(null);
-        setExtractionErrorCode(
-          err instanceof ExtractionError ? err.code : 'BLOCKED_BY_PLATFORM'
-        );
+        const errCode =
+          err instanceof ExtractionError ? err.code : 'BLOCKED_BY_PLATFORM';
+        setExtractionErrorCode(errCode);
         setExtractionError(
           err instanceof Error
             ? err.message
             : getLocaleBundleSync(language).ui.errors.BLOCKED_BY_PLATFORM
         );
+        if (errCode === 'TURNSTILE_REQUIRED' || errCode === 'TURNSTILE_FAILED') {
+          setTurnstileSessionVerified(false);
+          setTurnstileChallengeVisible(true);
+          setTurnstileResetKey((k) => k + 1);
+        }
       } finally {
         setIsExtracting(false);
-        setTurnstileResetKey((k) => k + 1);
       }
     },
     [language]
@@ -616,6 +686,10 @@ export function App({ initialPath }: AppProps = {}) {
                   : ''
               }
               turnstileResetKey={turnstileResetKey}
+              turnstileSessionVerified={turnstileSessionVerified}
+              turnstileSessionChecked={turnstileSessionChecked}
+              turnstileChallengeVisible={turnstileChallengeVisible}
+              onInvisibleTurnstileToken={handleInvisibleTurnstileToken}
             />
 
             <AdSlot

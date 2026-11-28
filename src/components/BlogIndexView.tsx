@@ -211,6 +211,16 @@ export const BlogIndexView: React.FC<BlogIndexViewProps> = ({
         <p className="text-base sm:text-lg text-[#5a3f32] dark:text-orange-100/85 max-w-3xl leading-relaxed">
           {hubSeo.subtitle}
         </p>
+        {hubSeo.introParagraphs && hubSeo.introParagraphs.length > 0 && (
+          <div
+            data-blog-hub-intro="true"
+            className="pt-2 space-y-3 max-w-4xl text-sm sm:text-[15px] text-[#5a3f32] dark:text-orange-100/80 leading-relaxed"
+          >
+            {hubSeo.introParagraphs.map((paragraph, idx) => (
+              <p key={idx}>{paragraph}</p>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Search & Category Filter Controls */}

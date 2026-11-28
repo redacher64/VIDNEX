@@ -54,6 +54,7 @@ export interface AdminEnv {
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_HOSTNAMES?: string;
   TURNSTILE_FORCE_ENABLE?: string;
+  TURNSTILE_COOKIE_SECRET?: string;
   VITE_TURNSTILE_SITE_KEY?: string;
   [key: string]: unknown;
 }
@@ -130,6 +131,8 @@ const D1_BOOTSTRAP_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS blog_redirects (id INTEGER PRIMARY KEY AUTOINCREMENT, locale TEXT NOT NULL, old_slug TEXT NOT NULL, new_slug TEXT NOT NULL, article_id TEXT NOT NULL, status_code INTEGER NOT NULL DEFAULT 301, created_at INTEGER NOT NULL, UNIQUE(locale, old_slug))`,
   `CREATE TABLE IF NOT EXISTS blocked_ips (ip_hash TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT 'rate_limit', violations INTEGER NOT NULL DEFAULT 3, blocked_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_blocked_ips_expires_at ON blocked_ips(expires_at)`,
+  `CREATE TABLE IF NOT EXISTS suspect_ips (ip_hash TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT 'suspicious', score INTEGER NOT NULL DEFAULT 1, flagged_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_suspect_ips_expires_at ON suspect_ips(expires_at)`,
   `CREATE TABLE IF NOT EXISTS form_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, subject TEXT, target_url TEXT, message TEXT NOT NULL, ip_hash TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_form_submissions_created_at ON form_submissions(created_at DESC)`,
 ];
@@ -430,6 +433,14 @@ export function createMemoryD1Database(): D1Database {
     created_at: number;
   }
 
+  interface SuspectIpRow {
+    ip_hash: string;
+    reason: string;
+    score: number;
+    flagged_at: number;
+    expires_at: number;
+  }
+
   interface UserRow {
     id: number;
     login: string;
@@ -617,6 +628,7 @@ export function createMemoryD1Database(): D1Database {
   const rateLimits = new Map<string, { ip_hash: string; window: number; count: number }>();
   const loginAttempts = new Map<string, LoginAttemptRow>();
   const blockedIps = new Map<string, BlockedIpRow>();
+  const suspectIps = new Map<string, SuspectIpRow>();
   let formSubmissions: FormSubmissionRow[] = [];
   let users: UserRow[] = [];
   let auditLogs: AuditLogRow[] = [];
@@ -774,6 +786,53 @@ export function createMemoryD1Database(): D1Database {
         const cutoff = Number(boundValues[0] || 0);
         for (const [k, v] of blockedIps.entries()) {
           if (v.expires_at <= cutoff) blockedIps.delete(k);
+        }
+        return [];
+      }
+
+      // 4B2. SUSPECT_IPS
+      if (lower.startsWith('select ip_hash, reason, score, flagged_at, expires_at from suspect_ips')) {
+        if (lower.includes('where ip_hash =')) {
+          const ipHash = String(boundValues[0] || '');
+          const row = suspectIps.get(ipHash);
+          return row ? [{ ...row }] : [];
+        }
+        if (lower.includes('where expires_at >')) {
+          const nowTs = Number(boundValues[0] || 0);
+          return Array.from(suspectIps.values())
+            .filter((r) => r.expires_at > nowTs)
+            .sort((a, b) => b.flagged_at - a.flagged_at)
+            .map((r) => ({ ...r }));
+        }
+        return Array.from(suspectIps.values())
+          .sort((a, b) => b.flagged_at - a.flagged_at)
+          .map((r) => ({ ...r }));
+      }
+      if (lower.startsWith('insert into suspect_ips')) {
+        const ip_hash = String(boundValues[0] || '');
+        const reason = String(boundValues[1] || 'suspicious');
+        const score = Number(boundValues[2] ?? 1);
+        const flagged_at = Number(boundValues[3] ?? Date.now());
+        const expires_at = Number(boundValues[4] ?? flagged_at + 86_400_000);
+        const existing = suspectIps.get(ip_hash);
+        suspectIps.set(ip_hash, {
+          ip_hash,
+          reason,
+          score: existing ? existing.score + score : score,
+          flagged_at,
+          expires_at: existing ? Math.max(existing.expires_at, expires_at) : expires_at,
+        });
+        return [];
+      }
+      if (lower.startsWith('delete from suspect_ips where ip_hash =')) {
+        const ipHash = String(boundValues[0] || '');
+        suspectIps.delete(ipHash);
+        return [];
+      }
+      if (lower.startsWith('delete from suspect_ips where expires_at <=')) {
+        const cutoff = Number(boundValues[0] || 0);
+        for (const [k, v] of suspectIps.entries()) {
+          if (v.expires_at <= cutoff) suspectIps.delete(k);
         }
         return [];
       }

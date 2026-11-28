@@ -32,11 +32,14 @@ import {
   setPendingVideoForAudioTool,
 } from '../src/utils/toolMediaBridge.ts';
 import {
+  TOOL_BADGE_TRANSLATIONS,
   TOOLS_HUB_I18N,
   VIDNEX_TOOLS_REGISTRY,
   getLocalizedRegisteredTools,
   getToolsHubContent,
+  getToolsHubRichContent,
 } from '../src/data/toolsRegistry.ts';
+import { BLOG_HUB_SEO } from '../src/data/blogArticles.ts';
 import {
   SUPPORTED_LOCALES,
   buildLlmsTxt,
@@ -352,5 +355,77 @@ describe('Video -> MP3 / WAV (100% browser-local)', () => {
     assert.ok(llms.includes('/tools/video/video-to-mp3'));
     assert.ok(llms.includes('/tools'));
     assert.ok(llms.includes('lamejs'));
+  });
+
+  it('translates VIDNEX_TOOLS_REGISTRY badges across all 10 locales and enriches all 10 tools_hub pages', () => {
+    const translatableBadges = [
+      '100% Local',
+      'Profile HD',
+      'Reels',
+      'Carousels',
+      'Stories',
+    ] as const;
+
+    for (const badge of translatableBadges) {
+      for (const loc of SUPPORTED_LOCALES) {
+        const translated = TOOL_BADGE_TRANSLATIONS[badge][loc];
+        assert.ok(
+          typeof translated === 'string' && translated.trim().length > 0,
+          `Missing translation for badge "${badge}" in locale "${loc}"`
+        );
+      }
+    }
+
+    for (const loc of SUPPORTED_LOCALES) {
+      const cards = getLocalizedRegisteredTools(loc);
+      assert.equal(cards.length, 7);
+      const mp3 = cards.find((c) => c.entry.id === 'video_to_mp3')!;
+      const ig = cards.find((c) => c.entry.id === 'instagram')!;
+      const li = cards.find((c) => c.entry.id === 'linkedin')!;
+      assert.ok(mp3.badges.includes(TOOL_BADGE_TRANSLATIONS['100% Local'][loc]));
+      assert.ok(ig.badges.includes(TOOL_BADGE_TRANSLATIONS.Reels[loc]));
+      assert.ok(ig.badges.includes(TOOL_BADGE_TRANSLATIONS.Carousels[loc]));
+      assert.ok(ig.badges.includes(TOOL_BADGE_TRANSLATIONS.Stories[loc]));
+      assert.ok(li.badges.includes(TOOL_BADGE_TRANSLATIONS['Profile HD'][loc]));
+
+      const rich = getToolsHubRichContent(loc);
+      assert.ok(rich.introParagraphs.length >= 2);
+      assert.ok(rich.faqs.length >= 4);
+      for (const card of cards) {
+        assert.ok(
+          card.hubDescription.trim().length >= 80,
+          `Too short hubDescription for ${card.entry.id} in ${loc}`
+        );
+      }
+    }
+  });
+
+  it('adds ~250-word editorial intros strictly to the 7 short blog hubs (<400 words)', () => {
+    const shortLocales = ['es', 'pt', 'de', 'tr', 'id', 'it', 'ru'] as const;
+    const richLocales = ['en', 'fr', 'ar'] as const;
+
+    const countWords = (text: string) =>
+      text
+        .trim()
+        .split(/\s+/)
+        .filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+
+    for (const loc of shortLocales) {
+      const intro = BLOG_HUB_SEO[loc].introParagraphs;
+      assert.ok(Array.isArray(intro) && intro.length >= 2, `Missing intro for ${loc}`);
+      const words = countWords(intro.join(' '));
+      assert.ok(
+        words >= 220 && words <= 285,
+        `Short blog hub intro for ${loc} has ${words} words (expected ~250)`
+      );
+    }
+
+    for (const loc of richLocales) {
+      assert.equal(
+        BLOG_HUB_SEO[loc].introParagraphs,
+        undefined,
+        `Blog hub ${loc} already exceeds 400 words and should not receive extra intro`
+      );
+    }
   });
 });

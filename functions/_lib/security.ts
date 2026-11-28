@@ -15,8 +15,10 @@ import { isBotUserAgent } from './visitAnalytics.ts';
 
 export const MAX_EXTRACT_URL_LENGTH = 2048;
 export const MAX_EXTRACT_TIMEOUT_MS = 25_000;
+export const EXTRACT_CAPTCHA_BURST_THRESHOLD = 5; // > 5 extractions / min => captcha visible requis
 export const AUTO_BLOCK_VIOLATIONS_THRESHOLD = 3;
 export const AUTO_BLOCK_DURATION_MS = 24 * 60 * 60 * 1000; // 24 heures
+export const SUSPECT_IP_TTL_MS = 24 * 60 * 60 * 1000; // 24 heures
 
 const ALLOWED_EXTRACT_HOSTS = new Set([
   // TikTok
@@ -196,11 +198,21 @@ export interface BlockedIpRecord {
   expires_at: number;
 }
 
+export interface SuspectIpRecord {
+  ip_hash: string;
+  reason: string;
+  score: number;
+  flagged_at: number;
+  expires_at: number;
+}
+
 const memoryBlockedIps = new Map<string, BlockedIpRecord>();
+const memorySuspectIps = new Map<string, SuspectIpRecord>();
 
 export function resetSecurityMemoryState(): void {
   activeExtractions.clear();
   memoryBlockedIps.clear();
+  memorySuspectIps.clear();
   resetRateLimitBuckets();
 }
 
@@ -253,6 +265,7 @@ export async function recordLimitExceedanceAndMaybeBlock(
   reason: string = 'rate_limit',
   nowMs: number = Date.now()
 ): Promise<{ blocked: boolean; violations: number; expiresAt?: number }> {
+  await markIpSuspect(env, ipHash, reason, nowMs);
   const violations = await incrementD1HourlyCounter(env, `rl_violation:${ipHash}`, nowMs);
   if (violations < AUTO_BLOCK_VIOLATIONS_THRESHOLD) {
     return { blocked: false, violations };
@@ -334,6 +347,7 @@ export async function unblockIpAddress(
   const normalized = String(ipHash || '').trim();
   if (!normalized) return;
   memoryBlockedIps.delete(normalized);
+  memorySuspectIps.delete(normalized);
 
   const db = getDb(env);
   if (db) {
@@ -343,10 +357,129 @@ export async function unblockIpAddress(
         .bind(normalized)
         .run();
       await db
+        .prepare('DELETE FROM suspect_ips WHERE ip_hash = ?')
+        .bind(normalized)
+        .run()
+        .catch(() => {});
+      await db
         .prepare('DELETE FROM rate_limits WHERE ip_hash = ?')
         .bind(`rl_violation:${normalized}`)
         .run()
         .catch(() => {});
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+// =============================================================================
+// Table des IP suspectes (`suspect_ips`) : déclenche un captcha Turnstile visible
+// =============================================================================
+
+export async function isIpSuspectInTable(
+  env: AdminEnv | undefined,
+  ipHash: string,
+  nowMs: number = Date.now()
+): Promise<{ suspect: boolean; reason?: string; score?: number; expiresAt?: number }> {
+  const normalized = String(ipHash || '').trim();
+  if (!normalized) return { suspect: false };
+
+  const db = getDb(env);
+  if (db) {
+    try {
+      const row = await db
+        .prepare(
+          'SELECT ip_hash, reason, score, flagged_at, expires_at FROM suspect_ips WHERE ip_hash = ?'
+        )
+        .bind(normalized)
+        .first<SuspectIpRecord>();
+      if (row && Number(row.expires_at) > nowMs) {
+        return {
+          suspect: true,
+          reason: row.reason,
+          score: Number(row.score ?? 1),
+          expiresAt: Number(row.expires_at),
+        };
+      }
+      return { suspect: false };
+    } catch {
+      // Fall back to memory map if D1 fails
+    }
+  }
+
+  const mem = memorySuspectIps.get(normalized);
+  if (mem) {
+    if (mem.expires_at > nowMs) {
+      return {
+        suspect: true,
+        reason: mem.reason,
+        score: mem.score,
+        expiresAt: mem.expires_at,
+      };
+    }
+    memorySuspectIps.delete(normalized);
+  }
+  return { suspect: false };
+}
+
+export async function markIpSuspect(
+  env: AdminEnv | undefined,
+  ipHash: string,
+  reason: string = 'suspicious',
+  nowMs: number = Date.now(),
+  ttlMs: number = SUSPECT_IP_TTL_MS
+): Promise<void> {
+  const normalized = String(ipHash || '').trim();
+  if (!normalized) return;
+  const expiresAt = nowMs + Math.max(60_000, ttlMs);
+  const safeReason = String(reason || 'suspicious').trim().slice(0, 64) || 'suspicious';
+
+  const db = getDb(env);
+  if (db) {
+    try {
+      await db
+        .prepare(
+          `INSERT INTO suspect_ips (ip_hash, reason, score, flagged_at, expires_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(ip_hash) DO UPDATE SET
+             reason = excluded.reason,
+             score = suspect_ips.score + 1,
+             flagged_at = excluded.flagged_at,
+             expires_at = MAX(suspect_ips.expires_at, excluded.expires_at)`
+        )
+        .bind(normalized, safeReason, 1, nowMs, expiresAt)
+        .run();
+      return;
+    } catch {
+      // Fall back to memory
+    }
+  }
+
+  const existing = memorySuspectIps.get(normalized);
+  memorySuspectIps.set(normalized, {
+    ip_hash: normalized,
+    reason: safeReason,
+    score: (existing?.score ?? 0) + 1,
+    flagged_at: nowMs,
+    expires_at: existing ? Math.max(existing.expires_at, expiresAt) : expiresAt,
+  });
+}
+
+export async function clearSuspectIp(
+  env: AdminEnv | undefined,
+  ipHash: string
+): Promise<void> {
+  const normalized = String(ipHash || '').trim();
+  if (!normalized) return;
+  memorySuspectIps.delete(normalized);
+
+  const db = getDb(env);
+  if (db) {
+    try {
+      await db
+        .prepare('DELETE FROM suspect_ips WHERE ip_hash = ?')
+        .bind(normalized)
+        .run();
     } catch {
       // Ignore
     }

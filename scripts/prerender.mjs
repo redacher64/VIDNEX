@@ -463,17 +463,15 @@ function buildHtmlDocument(
   return html;
 }
 
-function generateSitemapXml(
+function generateLocaleSitemapXml(
   SITE_URL,
-  getAllIndexableRoutes,
-  buildHreflangCluster
+  localeRoutes,
+  buildHreflangCluster,
+  defaultLastmod
 ) {
-  const routes = getAllIndexableRoutes();
-  const defaultLastmod = new Date().toISOString().split('T')[0];
-
   const urlBlocks = [];
 
-  for (const r of routes) {
+  for (const r of localeRoutes) {
     const loc = r.path === '/' ? `${SITE_URL}/` : `${SITE_URL}${r.path}`;
     const hreflangs = buildHreflangCluster(r.pageKey, r.blogArticleId);
     const lastmod = r.lastmod || defaultLastmod;
@@ -506,6 +504,26 @@ function generateSitemapXml(
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">',
     ...urlBlocks,
     '</urlset>',
+    '',
+  ].join('\n');
+}
+
+function generateSitemapIndexXml(SITE_URL, localeEntries) {
+  const sitemapBlocks = localeEntries.map(({ filename, lastmod }) =>
+    [
+      '  <sitemap>',
+      `    <loc>${escapeHtml(`${SITE_URL}/${filename}`)}</loc>`,
+      `    <lastmod>${escapeHtml(lastmod)}</lastmod>`,
+      '  </sitemap>',
+    ].join('\n')
+  );
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<?xml-stylesheet type="text/css" href="/sitemap.css"?>',
+    '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...sitemapBlocks,
+    '</sitemapindex>',
     '',
   ].join('\n');
 }
@@ -628,14 +646,49 @@ async function main() {
     fs.mkdirSync(path.dirname(adminOutPath), { recursive: true });
     fs.writeFileSync(adminOutPath, adminHtml, 'utf8');
 
-    // 6. Generate sitemap.xml and llms.txt in public/ and dist/ (and ensure sitemap.css is in dist/)
-    const sitemapXml = generateSitemapXml(
+    // 6. Generate per-language sitemaps (sitemap-{locale}.xml), sitemap-index.xml (+ sitemap.xml index), and llms.txt in public/ and dist/
+    const defaultLastmod = new Date().toISOString().split('T')[0];
+    const localeSitemapEntries = [];
+
+    for (const locale of SUPPORTED_LOCALES) {
+      const localeRoutes = routes.filter((r) => r.locale === locale);
+      const filename = `sitemap-${locale}.xml`;
+      const localeSitemapXml = generateLocaleSitemapXml(
+        SITE_URL,
+        localeRoutes,
+        buildHreflangCluster,
+        defaultLastmod
+      );
+      fs.writeFileSync(path.join(PUBLIC_DIR, filename), localeSitemapXml, 'utf8');
+      fs.writeFileSync(path.join(DIST_DIR, filename), localeSitemapXml, 'utf8');
+
+      const latestLastmod = localeRoutes.reduce((acc, r) => {
+        const d = r.lastmod || defaultLastmod;
+        return d > acc ? d : acc;
+      }, '2000-01-01');
+      localeSitemapEntries.push({
+        locale,
+        filename,
+        lastmod: latestLastmod === '2000-01-01' ? defaultLastmod : latestLastmod,
+      });
+    }
+
+    const sitemapIndexXml = generateSitemapIndexXml(
       SITE_URL,
-      getAllIndexableRoutes,
-      buildHreflangCluster
+      localeSitemapEntries
     );
-    fs.writeFileSync(path.join(PUBLIC_DIR, 'sitemap.xml'), sitemapXml, 'utf8');
-    fs.writeFileSync(path.join(DIST_DIR, 'sitemap.xml'), sitemapXml, 'utf8');
+    fs.writeFileSync(
+      path.join(PUBLIC_DIR, 'sitemap-index.xml'),
+      sitemapIndexXml,
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(DIST_DIR, 'sitemap-index.xml'),
+      sitemapIndexXml,
+      'utf8'
+    );
+    fs.writeFileSync(path.join(PUBLIC_DIR, 'sitemap.xml'), sitemapIndexXml, 'utf8');
+    fs.writeFileSync(path.join(DIST_DIR, 'sitemap.xml'), sitemapIndexXml, 'utf8');
 
     const llmsTxt = buildLlmsTxt(SITE_URL);
     fs.writeFileSync(path.join(PUBLIC_DIR, 'llms.txt'), llmsTxt, 'utf8');
@@ -652,7 +705,7 @@ async function main() {
     }
 
     console.log(
-      `✓ Pre-rendered ${routes.length} public pages + /admin shell + sitemap.xml + llms.txt + robots.txt.`
+      `✓ Pre-rendered ${routes.length} public pages + /admin shell + sitemap-index.xml (${SUPPORTED_LOCALES.length} language sitemaps) + llms.txt + robots.txt.`
     );
   } finally {
     await vite.close();

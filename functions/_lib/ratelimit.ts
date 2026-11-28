@@ -188,6 +188,33 @@ export async function checkD1RateLimit(
 }
 
 /**
+ * Lit le compteur de requêtes de `ipHash` pour la fenêtre minute courante SANS l'incrémenter.
+ */
+export async function getD1MinuteCount(
+  env: AdminEnv | undefined,
+  ipHash: string,
+  nowMs = Date.now()
+): Promise<number> {
+  const currentWindow = Math.floor(nowMs / 60_000);
+  const db = getDb(env);
+  if (db) {
+    try {
+      const row = await db
+        .prepare('SELECT count FROM rate_limits WHERE ip_hash = ? AND window = ?')
+        .bind(ipHash, currentWindow)
+        .first<{ count: number }>();
+      return Number(row?.count ?? 0);
+    } catch {
+      // Fall back to memory estimate below
+    }
+  }
+  const existing = buckets.get(`extract:${ipHash}`);
+  if (!existing) return 0;
+  if (nowMs - existing.lastRefillMs > 60_000) return 0;
+  return Math.max(0, Math.round(30 - existing.tokens));
+}
+
+/**
  * Limite le débit de `/api/download` par IP hachée via `checkD1RateLimit` (D1 `rate_limits` avec repli mémoire).
  * Compte UNE SEULE FOIS par fichier et par minute (requêtes HTTP `Range` comprises).
  */

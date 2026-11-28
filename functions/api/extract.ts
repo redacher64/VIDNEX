@@ -38,7 +38,10 @@ import { getSystemSettings, isRequestBlocked, type SystemSettings } from '../_li
 import { checkD1DailyRateLimit, checkD1RateLimit } from '../_lib/ratelimit.ts';
 import {
   acquireExtractionLock,
+  EXTRACT_CAPTCHA_BURST_THRESHOLD,
   isBotOrMissingUserAgent,
+  isIpSuspectInTable,
+  markIpSuspect,
   MAX_EXTRACT_TIMEOUT_MS,
   recordLimitExceedanceAndMaybeBlock,
   recordRejectedRequest,
@@ -46,7 +49,12 @@ import {
   validateExtractUrlWhitelist,
 } from '../_lib/security.ts';
 import {
+  buildTurnstilePassSetCookieHeader,
+  createTurnstilePassCookieValue,
   extractTurnstileTokenFromRequest,
+  isTurnstileEnabled,
+  type TurnstileChallengeReason,
+  verifyTurnstilePassCookie,
   verifyTurnstileToken,
 } from '../_lib/turnstile.ts';
 import { incrementDailyMetrics, logExtractionEvent } from '../_lib/logger.ts';
@@ -344,21 +352,74 @@ async function handleExtract(
     return createErrorResponse('UNSUPPORTED_URL', whitelistCheck.message, 400);
   }
 
-  // Vérification 3C : Cloudflare Turnstile côté serveur avant toute extraction
-  const turnstileToken = extractTurnstileTokenFromRequest(request, parsedBody);
-  const turnstileResult = await verifyTurnstileToken(
-    request,
-    env,
-    turnstileToken,
-    'extract'
-  );
-  if (!turnstileResult.ok) {
-    await recordRejectedRequest(env, ctx);
-    return createErrorResponse(
-      turnstileResult.errorCode || 'TURNSTILE_FAILED',
-      turnstileResult.message || 'Vérification Turnstile échouée.',
-      403
-    );
+  // Vérification 3C : Cookie signé HMAC Turnstile (45 min) ou vérification Turnstile fraîche
+  // Un captcha visible est exigé uniquement si :
+  //   1) cookie absent / invalide / expiré,
+  //   2) plus de 5 extractions en 1 minute,
+  //   3) IP présente dans la table des suspects (`suspect_ips`).
+  let freshTurnstileSetCookie: string | null = null;
+  if (isTurnstileEnabled(env)) {
+    const [cookieCheck, suspectCheck] = await Promise.all([
+      verifyTurnstilePassCookie(request, env, ipHash, startedAt),
+      isIpSuspectInTable(env, ipHash, startedAt),
+    ]);
+    const isRateBurst = minuteRate.count > EXTRACT_CAPTCHA_BURST_THRESHOLD;
+    const needsFreshTurnstile =
+      !cookieCheck.valid || isRateBurst || suspectCheck.suspect;
+
+    if (needsFreshTurnstile) {
+      const challengeReason: TurnstileChallengeReason = suspectCheck.suspect
+        ? 'suspect_ip'
+        : isRateBurst
+        ? 'rate_burst'
+        : 'cookie_missing';
+
+      const turnstileToken = extractTurnstileTokenFromRequest(request, parsedBody);
+      const turnstileResult = await verifyTurnstileToken(
+        request,
+        env,
+        turnstileToken,
+        'extract'
+      );
+      if (!turnstileResult.ok) {
+        if (turnstileResult.errorCode === 'TURNSTILE_FAILED') {
+          await markIpSuspect(env, ipHash, 'turnstile_failed', startedAt);
+        }
+        await recordRejectedRequest(env, ctx);
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            challengeRequired: true,
+            reason: challengeReason,
+            error: {
+              code: turnstileResult.errorCode || 'TURNSTILE_FAILED',
+              message:
+                turnstileResult.message || 'Vérification Turnstile échouée.',
+            },
+          }),
+          {
+            status: 403,
+            headers: {
+              'Access-Control-Allow-Origin': '*',
+              'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+              'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Turnstile-Token',
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store',
+              'X-Turnstile-Challenge': challengeReason,
+            },
+          }
+        );
+      }
+
+      const signedCookieVal = await createTurnstilePassCookieValue(
+        env,
+        ipHash,
+        startedAt
+      );
+      if (signedCookieVal) {
+        freshTurnstileSetCookie = buildTurnstilePassSetCookieHeader(signedCookieVal);
+      }
+    }
   }
 
   // Vérification 3D : Une extraction à la fois par IP + timeout max
@@ -413,6 +474,19 @@ async function handleExtract(
       );
       return createErrorResponse('TIMEOUT', timeoutMsg, 504);
     }
+
+    if (freshTurnstileSetCookie) {
+      const headers = new Headers(raced.value.headers);
+      headers.set('Set-Cookie', freshTurnstileSetCookie);
+      headers.set('Cache-Control', 'private, no-store');
+      headers.set('Vary', 'Cookie');
+      return new Response(raced.value.body, {
+        status: raced.value.status,
+        statusText: raced.value.statusText,
+        headers,
+      });
+    }
+
     return raced.value;
   } finally {
     releaseExtractionLock(ipHash);

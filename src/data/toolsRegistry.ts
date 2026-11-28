@@ -1,4 +1,5 @@
 import {
+  SUPPORTED_LOCALES,
   getLocalizedPagePath,
   type PageKey,
   type SupportedLocale,
@@ -6,22 +7,114 @@ import {
 import { getLocaleBundleSync } from '../i18n/localeLoader.ts';
 import { getSplitImageContent } from '../utils/splitImageLogic.ts';
 import { getVideoToMp3Content } from '../utils/videoToMp3Logic.ts';
+import {
+  getToolsHubRichContent,
+  type RegisteredToolId,
+  type ToolsHubFaqItem,
+  type ToolsHubRichContent,
+} from './toolsHubContent.ts';
+
+export { getToolsHubRichContent, type RegisteredToolId, type ToolsHubFaqItem, type ToolsHubRichContent };
 
 export type RegisteredToolCategory = 'video' | 'image' | 'downloader';
 
+export type TranslatableToolBadge =
+  | '100% Local'
+  | 'Profile HD'
+  | 'Reels'
+  | 'Carousels'
+  | 'Stories';
+
+export const TOOL_BADGE_TRANSLATIONS: Record<
+  TranslatableToolBadge,
+  Record<SupportedLocale, string>
+> = {
+  '100% Local': {
+    fr: '100 % Local',
+    en: '100% Local',
+    ar: 'محلي 100%',
+    es: '100 % Local',
+    pt: '100% Local',
+    de: '100 % Lokal',
+    tr: '%100 Yerel',
+    id: '100% Lokal',
+    it: '100% Locale',
+    ru: '100% Локально',
+  },
+  'Profile HD': {
+    fr: 'Profil HD',
+    en: 'Profile HD',
+    ar: 'صورة شخصية HD',
+    es: 'Perfil HD',
+    pt: 'Perfil HD',
+    de: 'Profilbild HD',
+    tr: 'Profil HD',
+    id: 'Profil HD',
+    it: 'Profilo HD',
+    ru: 'Профиль HD',
+  },
+  Reels: {
+    fr: 'Reels',
+    en: 'Reels',
+    ar: 'ريلز',
+    es: 'Reels',
+    pt: 'Reels',
+    de: 'Reels',
+    tr: 'Reels',
+    id: 'Reels',
+    it: 'Reel',
+    ru: 'Рилс',
+  },
+  Carousels: {
+    fr: 'Carrousels',
+    en: 'Carousels',
+    ar: 'منشورات متعددة',
+    es: 'Carruseles',
+    pt: 'Carrosséis',
+    de: 'Karussells',
+    tr: 'Karuseller',
+    id: 'Karusel',
+    it: 'Caroselli',
+    ru: 'Карусели',
+  },
+  Stories: {
+    fr: 'Stories',
+    en: 'Stories',
+    ar: 'قصص',
+    es: 'Historias',
+    pt: 'Stories',
+    de: 'Stories',
+    tr: 'Hikayeler',
+    id: 'Cerita',
+    it: 'Storie',
+    ru: 'Истории',
+  },
+};
+
+export function translateToolBadge(
+  badge: string,
+  locale: SupportedLocale
+): string {
+  const table = TOOL_BADGE_TRANSLATIONS[badge as TranslatableToolBadge];
+  return table ? table[locale] || table.en : badge;
+}
+
+function buildLocalizedBadgeMap(
+  canonicalBadges: readonly string[]
+): Record<SupportedLocale, readonly string[]> {
+  const map = {} as Record<SupportedLocale, readonly string[]>;
+  for (const loc of SUPPORTED_LOCALES) {
+    map[loc] = canonicalBadges.map((b) => translateToolBadge(b, loc));
+  }
+  return map;
+}
+
 export interface RegisteredToolEntry {
-  id:
-    | 'video_to_mp3'
-    | 'split_image'
-    | 'tiktok'
-    | 'instagram'
-    | 'x'
-    | 'facebook'
-    | 'linkedin';
+  id: RegisteredToolId;
   pageKey: PageKey;
   category: RegisteredToolCategory;
   executionMode: 'browser_local' | 'public_resolver';
-  badges: string[];
+  badges: Record<SupportedLocale, readonly string[]>;
   featured?: boolean;
 }
 
@@ -34,7 +127,7 @@ export const VIDNEX_TOOLS_REGISTRY: readonly RegisteredToolEntry[] = [
     pageKey: 'video_to_mp3',
     category: 'video',
     executionMode: 'browser_local',
-    badges: ['MP3 128–320 kbps', 'WAV PCM', '100% Local'],
+    badges: buildLocalizedBadgeMap(['MP3 128–320 kbps', 'WAV PCM', '100% Local']),
     featured: true,
   },
   {
@@ -42,7 +135,7 @@ export const VIDNEX_TOOLS_REGISTRY: readonly RegisteredToolEntry[] = [
     pageKey: 'split_image',
     category: 'image',
     executionMode: 'browser_local',
-    badges: ['2×2 / 3×3', 'PNG / JPG / ZIP', '100% Local'],
+    badges: buildLocalizedBadgeMap(['2×2 / 3×3', 'PNG / JPG / ZIP', '100% Local']),
     featured: true,
   },
   {
@@ -50,35 +143,35 @@ export const VIDNEX_TOOLS_REGISTRY: readonly RegisteredToolEntry[] = [
     pageKey: 'tiktok',
     category: 'downloader',
     executionMode: 'public_resolver',
-    badges: ['MP4 HD', 'MP3 / M4A', 'ZIP'],
+    badges: buildLocalizedBadgeMap(['MP4 HD', 'MP3 / M4A', 'ZIP']),
   },
   {
     id: 'instagram',
     pageKey: 'instagram',
     category: 'downloader',
     executionMode: 'public_resolver',
-    badges: ['Reels', 'Carousels', 'Stories'],
+    badges: buildLocalizedBadgeMap(['Reels', 'Carousels', 'Stories']),
   },
   {
     id: 'x',
     pageKey: 'x',
     category: 'downloader',
     executionMode: 'public_resolver',
-    badges: ['MP4', 'GIF → MP4', 'HD'],
+    badges: buildLocalizedBadgeMap(['MP4', 'GIF → MP4', 'HD']),
   },
   {
     id: 'facebook',
     pageKey: 'facebook',
     category: 'downloader',
     executionMode: 'public_resolver',
-    badges: ['Reels', 'Watch', 'HD / SD'],
+    badges: buildLocalizedBadgeMap(['Reels', 'Watch', 'HD / SD']),
   },
   {
     id: 'linkedin',
     pageKey: 'linkedin',
     category: 'downloader',
     executionMode: 'public_resolver',
-    badges: ['Profile HD', 'JPG / PNG'],
+    badges: buildLocalizedBadgeMap(['Profile HD', 'JPG / PNG']),
   },
 ] as const;
 
@@ -412,6 +505,8 @@ export interface ResolvedToolCard {
   title: string;
   shortLabel: string;
   description: string;
+  hubDescription: string;
+  badges: readonly string[];
 }
 
 export function getLocalizedRegisteredTools(
@@ -420,9 +515,12 @@ export function getLocalizedRegisteredTools(
   const bundle = getLocaleBundleSync(locale);
   const splitCopy = getSplitImageContent(locale);
   const videoCopy = getVideoToMp3Content(locale);
+  const richHub = getToolsHubRichContent(locale);
 
   return VIDNEX_TOOLS_REGISTRY.map((entry) => {
     const href = getLocalizedPagePath(locale, entry.pageKey);
+    const badges = entry.badges[locale] || entry.badges.en;
+    const hubDescription = richHub.toolDescriptions[entry.id];
     if (entry.id === 'video_to_mp3') {
       return {
         entry,
@@ -430,6 +528,8 @@ export function getLocalizedRegisteredTools(
         title: videoCopy.h1,
         shortLabel: videoCopy.breadcrumbLabel,
         description: videoCopy.subtitle,
+        hubDescription,
+        badges,
       };
     }
     if (entry.id === 'split_image') {
@@ -439,6 +539,8 @@ export function getLocalizedRegisteredTools(
         title: splitCopy.h1,
         shortLabel: splitCopy.breadcrumbLabel,
         description: splitCopy.subtitle,
+        hubDescription,
+        badges,
       };
     }
     const pData = bundle.platforms[entry.id];
@@ -448,6 +550,8 @@ export function getLocalizedRegisteredTools(
       title: pData.h1,
       shortLabel: pData.shortLabel,
       description: pData.subtitle,
+      hubDescription,
+      badges,
     };
   });
 }

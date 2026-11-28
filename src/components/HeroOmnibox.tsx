@@ -37,6 +37,10 @@ interface HeroOmniboxProps {
   language: SupportedLocale;
   turnstileSiteKey?: string;
   turnstileResetKey?: number;
+  turnstileSessionVerified?: boolean;
+  turnstileSessionChecked?: boolean;
+  turnstileChallengeVisible?: boolean;
+  onInvisibleTurnstileToken?: (token: string | null) => void;
 }
 
 const STORY_CHIP_LABELS: Record<
@@ -65,6 +69,10 @@ export const HeroOmnibox: React.FC<HeroOmniboxProps> = ({
   language,
   turnstileSiteKey = '',
   turnstileResetKey = 0,
+  turnstileSessionVerified = false,
+  turnstileSessionChecked = false,
+  turnstileChallengeVisible = false,
+  onInvisibleTurnstileToken,
 }) => {
   const [urlInput, setUrlInput] = useState('');
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
@@ -164,7 +172,11 @@ export const HeroOmnibox: React.FC<HeroOmniboxProps> = ({
             })
           );
         } else if (pastedDetected.isValid) {
-          if (turnstileSiteKey.trim() && !turnstileToken) {
+          if (
+            turnstileSiteKey.trim() &&
+            turnstileChallengeVisible &&
+            !turnstileToken
+          ) {
             setValidationMessage(getTurnstileRequiredPrompt(language));
           } else {
             onSubmitUrl(
@@ -193,7 +205,11 @@ export const HeroOmnibox: React.FC<HeroOmniboxProps> = ({
     setUrlInput(sample.url);
     const sampleDetected = detectMediaUrl(sample.url, sample.platform);
     if (sampleDetected.isValid) {
-      if (turnstileSiteKey.trim() && !turnstileToken) {
+      if (
+        turnstileSiteKey.trim() &&
+        turnstileChallengeVisible &&
+        !turnstileToken
+      ) {
         setValidationMessage(getTurnstileRequiredPrompt(language));
         return;
       }
@@ -234,7 +250,11 @@ export const HeroOmnibox: React.FC<HeroOmniboxProps> = ({
       return;
     }
 
-    if (turnstileSiteKey.trim() && !turnstileToken) {
+    if (
+      turnstileSiteKey.trim() &&
+      turnstileChallengeVisible &&
+      !turnstileToken
+    ) {
       setValidationMessage(getTurnstileRequiredPrompt(language));
       return;
     }
@@ -472,15 +492,38 @@ export const HeroOmnibox: React.FC<HeroOmniboxProps> = ({
               </p>
             )}
 
-            {turnstileSiteKey.trim() && (
+            {turnstileSiteKey.trim() && turnstileChallengeVisible && (
               <TurnstileWidget
                 siteKey={turnstileSiteKey}
                 action="extract"
+                appearance="always"
                 resetKey={turnstileResetKey}
-                onTokenChange={setTurnstileToken}
+                onTokenChange={(tok) => {
+                  setTurnstileToken(tok);
+                  if (tok) setValidationMessage(null);
+                }}
                 className="mt-3"
               />
             )}
+
+            {turnstileSiteKey.trim() &&
+              !turnstileChallengeVisible &&
+              turnstileSessionChecked &&
+              !turnstileSessionVerified && (
+                <TurnstileWidget
+                  siteKey={turnstileSiteKey}
+                  action="extract"
+                  appearance="interaction-only"
+                  resetKey={turnstileResetKey}
+                  onTokenChange={(tok) => {
+                    setTurnstileToken(tok);
+                    if (tok) {
+                      setValidationMessage(null);
+                      onInvisibleTurnstileToken?.(tok);
+                    }
+                  }}
+                />
+              )}
           </form>
 
           {/* Supported Platform Chips (smooth horizontal snap-x scroll on mobile, single centered line on sm+ without clipping) */}

@@ -31,11 +31,9 @@ export interface PublicConfig {
 }
 
 /**
- * Interrupteur temporaire côté front pour masquer Cloudflare Turnstile
- * sans supprimer l'intégration. Repasser à `false` pour réactiver
- * (en même temps que `TURNSTILE_TEMPORARILY_DISABLED` dans `functions/_lib/turnstile.ts`).
+ * Turnstile réactivé (mode invisible `interaction-only` + cookie signé HMAC 45 min).
  */
-export const TURNSTILE_TEMPORARILY_DISABLED = true;
+export const TURNSTILE_TEMPORARILY_DISABLED = false;
 
 const BUILD_TURNSTILE_SITE_KEY = String(
   import.meta.env?.VITE_TURNSTILE_SITE_KEY ?? ''

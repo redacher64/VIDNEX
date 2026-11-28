@@ -26,6 +26,7 @@ import { DE_ENRICHED_BLOG_TRANSLATIONS } from './blog/enriched/de.ts';
 import { ES_ENRICHED_BLOG_TRANSLATIONS } from './blog/enriched/es.ts';
 import { FR_ENRICHED_BLOG_TRANSLATIONS } from './blog/enriched/fr.ts';
 import { EN_ENRICHED_BLOG_TRANSLATIONS } from './blog/enriched/en.ts';
+import { SHORT_BLOG_HUB_INTROS } from './blogHubIntros.ts';
 
 export type BlogLocale = SupportedLocale;
 
@@ -195,6 +196,7 @@ export interface BlogHubSeoMeta {
   locale: BlogLocale;
   title: string;
   subtitle: string;
+  introParagraphs?: string[];
   metaTitle: string;
   metaDescription: string;
   breadcrumbLabel: string;
@@ -245,6 +247,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'Blog de VIDNEX — Guías Técnicas y Solución de Problemas',
     subtitle:
       'Tutoriales prácticos sobre vídeos públicos de TikTok sin marca de agua, Reels de Instagram sin sonido, la app Archivos en iPhone y fotos de perfil de LinkedIn.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.es,
     metaTitle: 'Blog VIDNEX — Guías de TikTok, Instagram, iPhone y LinkedIn',
     metaDescription:
       'Guías para guardar vídeos de TikTok sin marca de agua, arreglar Reels de Instagram sin sonido, hallar descargas en iPhone y fotos de LinkedIn.',
@@ -255,6 +258,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'Blog VIDNEX — Guias Técnicos de Mídia Pública',
     subtitle:
       'Tutoriais claros para salvar vídeos públicos do TikTok sem marca d’água, corrigir Reels do Instagram sem som, achar downloads no iPhone e fotos do LinkedIn.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.pt,
     metaTitle: 'Blog VIDNEX — Guias de TikTok, Instagram, iPhone e LinkedIn',
     metaDescription:
       'Guias práticos para baixar vídeos do TikTok sem marca d’água, corrigir Reels do Instagram sem som, achar arquivos no iPhone e fotos do LinkedIn.',
@@ -265,6 +269,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'VIDNEX Blog — Technische Ratgeber & Medienformate',
     subtitle:
       'Praxisnahe Anleitungen für öffentliche TikTok-Videos ohne Wasserzeichen, Instagram Reels, LinkedIn-Profilbilder, die iPhone-Dateien-App sowie MP4 und MP3.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.de,
     metaTitle: 'VIDNEX Blog — Ratgeber für TikTok, Instagram & iPhone',
     metaDescription:
       'Ratgeber für TikTok ohne Wasserzeichen, Instagram Reels ohne Ton, LinkedIn-Profilbilder, iPhone-Downloads in der Dateien-App und MP4 vs MP3.',
@@ -275,6 +280,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'VIDNEX Blog — Teknik Rehberler ve Çözümler',
     subtitle:
       'Filigransız herkese açık TikTok videoları, sessiz Instagram Reels çözümleri, iPhone Dosyalar uygulaması ve LinkedIn profil fotoğrafı için pratik rehberler.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.tr,
     metaTitle: 'VIDNEX Blog — TikTok, Instagram, iPhone ve LinkedIn Rehberi',
     metaDescription:
       'Filigransız TikTok kaydetme, indirme hataları, iPhone Dosyalar uygulaması, sessiz Instagram Reels çözümü ve LinkedIn profil fotoğrafı rehberleri.',
@@ -285,6 +291,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'Blog VIDNEX — Panduan Teknis Media Publik',
     subtitle:
       'Panduan praktis menyimpan video TikTok publik tanpa watermark, mengatasi Reels Instagram tanpa suara, menemukan file di iPhone, dan foto profil LinkedIn.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.id,
     metaTitle: 'Blog VIDNEX — Panduan TikTok, Instagram, iPhone & LinkedIn',
     metaDescription:
       'Pelajari cara simpan video TikTok tanpa watermark, atasi gagal unduh, temukan file di iPhone, perbaiki Reels tanpa suara, dan foto profil LinkedIn.',
@@ -295,6 +302,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'Blog VIDNEX — Guide Tecniche e Soluzioni Pratiche',
     subtitle:
       'Guide chiare per salvare video pubblici di TikTok senza filigrana, risolvere Reel Instagram senza audio, trovare i download su iPhone e foto LinkedIn.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.it,
     metaTitle: 'Blog VIDNEX — Guide TikTok, Instagram, iPhone e LinkedIn',
     metaDescription:
       'Guide pratiche per salvare video TikTok senza filigrana, risolvere errori e Reel Instagram senza audio, trovare file su iPhone e foto LinkedIn.',
@@ -305,6 +313,7 @@ export const BLOG_HUB_SEO: Record<BlogLocale, BlogHubSeoMeta> = {
     title: 'Блог VIDNEX — Технические руководства и решения',
     subtitle:
       'Пошаговые инструкции по сохранению публичных видео TikTok без водяного знака, решению проблем с Reels Instagram без звука, файлам на iPhone и фото LinkedIn.',
+    introParagraphs: SHORT_BLOG_HUB_INTROS.ru,
     metaTitle: 'Блог VIDNEX — Гиды по TikTok, Instagram, iPhone и LinkedIn',
     metaDescription:
       'Практические руководства: TikTok без водяного знака, ошибки загрузки, приложение Файлы на iPhone, Reels Instagram без звука и фото профиля LinkedIn.',

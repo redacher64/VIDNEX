@@ -1286,6 +1286,7 @@ export async function extractMediaFromUrl(
   try {
     response = await fetch(queryUrl, {
       method: 'GET',
+      credentials: 'same-origin',
       headers: {
         Accept: 'application/json',
         ...(cleanTurnstileToken
@@ -1297,6 +1298,7 @@ export async function extractMediaFromUrl(
     try {
       response = await fetch(resolveApiUrl('/api/extract'), {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -1914,5 +1916,62 @@ export function shouldShowRetryButton(
     return LINKEDIN_RETRYABLE_ERROR_CODES.has(errorCode);
   }
   return true;
+}
+
+export interface TurnstileSessionStatus {
+  ok: boolean;
+  enabled: boolean;
+  verified: boolean;
+  challengeRequired: boolean;
+  reason?: 'cookie_missing' | 'rate_burst' | 'suspect_ip';
+}
+
+export async function checkTurnstileSession(): Promise<TurnstileSessionStatus | null> {
+  try {
+    const res = await fetch(resolveApiUrl('/api/turnstile-verify'), {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== 'object') return null;
+    return {
+      ok: Boolean(data.ok),
+      enabled: Boolean(data.enabled),
+      verified: Boolean(data.verified),
+      challengeRequired: Boolean(data.challengeRequired),
+      reason: data.reason,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function exchangeTurnstileToken(
+  token: string
+): Promise<{ ok: boolean; verified: boolean }> {
+  const clean = (token || '').trim();
+  if (!clean) return { ok: false, verified: false };
+  try {
+    const res = await fetch(resolveApiUrl('/api/turnstile-verify'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-Turnstile-Token': clean,
+      },
+      body: JSON.stringify({ token: clean }),
+    });
+    if (!res.ok) return { ok: false, verified: false };
+    const data = await res.json().catch(() => null);
+    return {
+      ok: Boolean(data?.ok),
+      verified: Boolean(data?.verified),
+    };
+  } catch {
+    return { ok: false, verified: false };
+  }
 }
 

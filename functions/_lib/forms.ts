@@ -19,6 +19,7 @@ import { createErrorResponse, optionsResponse } from './normalize.ts';
 import { checkD1HourlyRateLimit } from './ratelimit.ts';
 import {
   isBotOrMissingUserAgent,
+  markIpSuspect,
   recordLimitExceedanceAndMaybeBlock,
   recordRejectedRequest,
 } from './security.ts';
@@ -90,12 +91,17 @@ export async function handleFormSubmission(
     return createErrorResponse('UNSUPPORTED_URL', 'Corps JSON invalide.', 400);
   }
 
-  // 2. Honeypot invisible : si rempli = rejet silencieux (HTTP 200 sans sauvegarde)
+  const rawIp = getRawClientIp(request);
+  const ipHash = await hashIpAddress(rawIp, env.IP_HASH_SALT);
+  const nowMs = Date.now();
+
+  // 2. Honeypot invisible : si rempli = rejet silencieux (HTTP 200 sans sauvegarde) + marquage IP suspecte
   const honeypotVal = String(
     body.website ?? body.company_url ?? body.hp ?? body.honeypot ?? ''
   ).trim();
   if (honeypotVal.length > 0) {
-    await recordRejectedRequest(env, ctx);
+    await markIpSuspect(env, ipHash, `${kind}_honeypot`, nowMs);
+    await recordRejectedRequest(env, ctx, nowMs);
     return new Response(
       JSON.stringify({ ok: true, submitted: true }),
       {
@@ -108,10 +114,6 @@ export async function handleFormSubmission(
       }
     );
   }
-
-  const rawIp = getRawClientIp(request);
-  const ipHash = await hashIpAddress(rawIp, env.IP_HASH_SALT);
-  const nowMs = Date.now();
 
   // 3. Rate limit : max 3 soumissions / heure par IP
   const rate = await checkD1HourlyRateLimit(

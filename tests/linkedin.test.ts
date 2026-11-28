@@ -279,30 +279,38 @@ test('daily_metrics aggregates successes without personal identifiers, logs only
   const env = { DB: db, SESSION_SECRET: sessionSecret };
   const nowMs = Date.now();
 
-  db.resetWriteCount?.();
+  // Pin Math.random above the 0.01 threshold so the 1% opportunistic purgeOldLogs()
+  // (5 DELETE statements) cannot trigger non-deterministically during write-count assertions.
+  const originalRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    db.resetWriteCount?.();
 
-  // First successful extraction of the minute: writes daily_metrics (1) + engine_status (1) = 2 writes
-  await logExtractionEvent(env, {
-    platform: 'tiktok',
-    status: 'success',
-    durationMs: 210,
-    ipHash: 'should_not_be_stored',
-    ts: nowMs,
-  });
-  const writesFirstSuccess = db.getWriteCount?.() ?? 0;
-  assert.equal(writesFirstSuccess, 2);
+    // First successful extraction of the minute: writes daily_metrics (1) + engine_status (1) = 2 writes
+    await logExtractionEvent(env, {
+      platform: 'tiktok',
+      status: 'success',
+      durationMs: 210,
+      ipHash: 'should_not_be_stored',
+      ts: nowMs,
+    });
+    const writesFirstSuccess = db.getWriteCount?.() ?? 0;
+    assert.equal(writesFirstSuccess, 2);
 
-  // Subsequent successful extraction within the same minute: writes ONLY daily_metrics (1 write, 0 request_log rows)
-  db.resetWriteCount?.();
-  await logExtractionEvent(env, {
-    platform: 'tiktok',
-    status: 'success',
-    durationMs: 185,
-    ipHash: 'should_not_be_stored',
-    ts: nowMs + 1000,
-  });
-  const writesSteadySuccess = db.getWriteCount?.() ?? 0;
-  assert.equal(writesSteadySuccess, 1);
+    // Subsequent successful extraction within the same minute: writes ONLY daily_metrics (1 write, 0 request_log rows)
+    db.resetWriteCount?.();
+    await logExtractionEvent(env, {
+      platform: 'tiktok',
+      status: 'success',
+      durationMs: 185,
+      ipHash: 'should_not_be_stored',
+      ts: nowMs + 1000,
+    });
+    const writesSteadySuccess = db.getWriteCount?.() ?? 0;
+    assert.equal(writesSteadySuccess, 1);
+  } finally {
+    Math.random = originalRandom;
+  }
 
   // Record a download started & completed
   await incrementDailyMetrics(env, 'tiktok', ['download_started'], nowMs);

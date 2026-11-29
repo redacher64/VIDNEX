@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import type { BlogFeaturedIllustration, BlogLocale } from '../data/blogArticles.ts';
 
 interface BlogDiagramIllustrationProps {
@@ -12,6 +12,10 @@ export const BlogDiagramIllustration: React.FC<BlogDiagramIllustrationProps> = (
   locale,
   compact = false,
 }) => {
+  const reactId = useId();
+  const safeId = reactId.replace(/[^a-zA-Z0-9_-]/g, '');
+  const gridBgId = `vidnexBlogGridBg-${safeId}`;
+  const heroBgId = `vidnexBlogHeroBg-${safeId}`;
   const altText =
     illustration.alt[locale] || illustration.alt.en || 'VIDNEX Technical Diagram';
   const captionText =
@@ -570,12 +574,12 @@ export const BlogDiagramIllustration: React.FC<BlogDiagramIllustrationProps> = (
           className="w-full h-auto block"
         >
           <defs>
-            <linearGradient id="vidnexBlogGridBg" x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={gridBgId} x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="#140e0a" />
               <stop offset="100%" stopColor="#241710" />
             </linearGradient>
           </defs>
-          <rect width="672" height="180" fill="url(#vidnexBlogGridBg)" />
+          <rect width="672" height="180" fill={`url(#${gridBgId})`} />
           {renderDiagramContent()}
         </svg>
       </div>
@@ -591,12 +595,12 @@ export const BlogDiagramIllustration: React.FC<BlogDiagramIllustrationProps> = (
         className="w-full h-auto block"
       >
         <defs>
-          <linearGradient id="vidnexBlogHeroBg" x1="0" y1="0" x2="1" y2="1">
+          <linearGradient id={heroBgId} x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#140e0a" />
             <stop offset="100%" stopColor="#261810" />
           </linearGradient>
         </defs>
-        <rect width="672" height="180" fill="url(#vidnexBlogHeroBg)" />
+        <rect width="672" height="180" fill={`url(#${heroBgId})`} />
         {renderDiagramContent()}
       </svg>
       {captionText && (

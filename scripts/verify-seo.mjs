@@ -35,7 +35,10 @@ import {
   getPublishedArticleById,
   getPublishedArticlesForLocale,
 } from '../src/data/blogArticles.ts';
-import { validateStaticBlogRepository } from '../src/utils/blogValidation.ts';
+import {
+  isValidSameOriginBlogImageSrc,
+  validateStaticBlogRepository,
+} from '../src/utils/blogValidation.ts';
 
 const DIST_DIR = path.join(process.cwd(), 'dist');
 const LOCALES_DIR = path.join(process.cwd(), 'src', 'i18n', 'locales');
@@ -261,6 +264,57 @@ function main() {
   validInternalPaths.add('/admin');
 
   const dataLinksChecked = validateBlogAndLocaleInternalLinks(validInternalPaths);
+
+  // Verify every featuredPhoto and section image referenced in static BLOG_ARTICLES
+  let blogPhotosVerified = 0;
+  for (const article of BLOG_ARTICLES) {
+    if (article.status !== 'published') continue;
+    if (article.featuredPhoto && article.featuredPhoto.src) {
+      const fp = article.featuredPhoto;
+      if (!isValidSameOriginBlogImageSrc(fp.src)) {
+        fail(`Article "${article.id}": invalid featuredPhoto.src "${fp.src}" (must be same-origin /blog/* or /media/blog/* without SVG)`);
+      }
+      if (!Number.isFinite(fp.width) || fp.width <= 0 || !Number.isFinite(fp.height) || fp.height <= 0) {
+        fail(`Article "${article.id}": featuredPhoto must have positive width and height`);
+      }
+      if (fp.src.startsWith('/blog/')) {
+        const diskPath = path.join(DIST_DIR, fp.src.replace(/^\/+/, ''));
+        if (!fs.existsSync(diskPath)) {
+          fail(`Article "${article.id}": featuredPhoto file missing in dist/: ${diskPath}`);
+        }
+      }
+      for (const [loc, tr] of Object.entries(article.translations)) {
+        if (!tr || tr.translationStatus !== 'published') continue;
+        if (!fp.alt?.[loc] || String(fp.alt[loc]).trim().length === 0) {
+          fail(`Article "${article.id}": featuredPhoto.alt missing for published locale "${loc}"`);
+        }
+      }
+      blogPhotosVerified++;
+    }
+    for (const [loc, tr] of Object.entries(article.translations)) {
+      if (!tr || tr.translationStatus !== 'published') continue;
+      for (const sec of tr.content || []) {
+        if (sec.image && sec.image.src) {
+          if (!isValidSameOriginBlogImageSrc(sec.image.src)) {
+            fail(`Article "${article.id}:${loc}" section "${sec.id}": invalid image.src "${sec.image.src}"`);
+          }
+          if (!sec.image.alt || String(sec.image.alt).trim().length === 0) {
+            fail(`Article "${article.id}:${loc}" section "${sec.id}": image.alt is required`);
+          }
+          if (!Number.isFinite(sec.image.width) || sec.image.width <= 0 || !Number.isFinite(sec.image.height) || sec.image.height <= 0) {
+            fail(`Article "${article.id}:${loc}" section "${sec.id}": image must have positive width and height`);
+          }
+          if (sec.image.src.startsWith('/blog/')) {
+            const diskPath = path.join(DIST_DIR, sec.image.src.replace(/^\/+/, ''));
+            if (!fs.existsSync(diskPath)) {
+              fail(`Article "${article.id}:${loc}" section "${sec.id}": image file missing in dist/: ${diskPath}`);
+            }
+          }
+          blogPhotosVerified++;
+        }
+      }
+    }
+  }
 
   const titlesSeen = new Map();
   const descriptionsSeen = new Map();
@@ -990,7 +1044,45 @@ function main() {
         newBlogArticlesVerified++;
       }
 
+      // If article defines featuredPhoto, verify og:image, twitter:image & BlogPosting.image match it
+      if (artObj.featuredPhoto && artObj.featuredPhoto.src) {
+        const expectedPhotoAbs = `${SITE_URL}${artObj.featuredPhoto.src}`;
+        const actualOgImg = extractTagContent(
+          html,
+          /<meta\s+property="og:image"\s+content="([^"]+)"/i
+        );
+        const actualTwImg = extractTagContent(
+          html,
+          /<meta\s+name="twitter:image"\s+content="([^"]+)"/i
+        );
+        const bpNode = graphNodes.find((n) => n && n['@type'] === 'BlogPosting');
+        if (actualOgImg !== expectedPhotoAbs) {
+          fail(`Blog article ${route.path}: og:image "${actualOgImg}" does not match featuredPhoto "${expectedPhotoAbs}"`);
+        }
+        if (actualTwImg !== expectedPhotoAbs) {
+          fail(`Blog article ${route.path}: twitter:image "${actualTwImg}" does not match featuredPhoto "${expectedPhotoAbs}"`);
+        }
+        if (bpNode && bpNode.image !== expectedPhotoAbs) {
+          fail(`Blog article ${route.path}: JSON-LD BlogPosting.image "${bpNode.image}" does not match featuredPhoto "${expectedPhotoAbs}"`);
+        }
+      }
+
       blogArticlesVerified++;
+    }
+
+    // 5f. Verify zero <img> tags without an alt attribute (and non-empty alt on all non-decorative images)
+    const imgTagRe = /<img\b([^>]*)>/gi;
+    let imgMatch;
+    while ((imgMatch = imgTagRe.exec(html)) !== null) {
+      const attrs = imgMatch[1] || '';
+      const altMatch = attrs.match(/\balt="([^"]*)"/i);
+      if (!altMatch) {
+        fail(`Route ${route.path}: found <img> tag missing alt attribute`);
+      }
+      const isDecorative = /\baria-hidden="true"/i.test(attrs);
+      if (!isDecorative && altMatch[1].trim().length === 0) {
+        fail(`Route ${route.path}: found non-decorative <img> tag with empty alt=""`);
+      }
     }
 
     // 6. Check exact hreflang + x-default tags across ALL indexable routes (main, legal, blog hubs & articles)
@@ -1342,6 +1434,9 @@ function main() {
   );
   console.log(
     `  • ${totalLinksChecked} HTML internal <a href> links + ${dataLinksChecked} data/locale/legal links verified (0 broken)`
+  );
+  console.log(
+    `  • ${blogPhotosVerified} static blog photo reference(s) & 0 <img> without alt verified across ${routes.length} routes`
   );
   console.log(
     `  • sitemap-index.xml (${SUPPORTED_LOCALES.length} language sitemaps, ${totalLocCount} URLs), robots.txt & llms.txt validated`

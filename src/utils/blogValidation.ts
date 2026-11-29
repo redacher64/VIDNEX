@@ -8,7 +8,9 @@ import type {
   BlogContentSection,
   BlogExternalSource,
   BlogFaqItem,
+  BlogFeaturedPhoto,
   BlogInternalLink,
+  BlogLocale,
   BlogTocItem,
 } from '../data/blogArticles.ts';
 
@@ -30,6 +32,8 @@ export interface RestrictedMarkdownResult {
   hasH1: boolean;
   hasRawHtml: boolean;
   insecureExternalLinks: string[];
+  invalidImages: string[];
+  missingImageAlts: number;
   errors: Array<{ code: string; message: string }>;
 }
 
@@ -48,7 +52,10 @@ export interface BlogValidationIssue {
     | 'H1_FORBIDDEN_IN_BODY'
     | 'RAW_HTML_FORBIDDEN'
     | 'INSECURE_EXTERNAL_LINK'
-    | 'EXTERNAL_LINK_MUST_BE_HTTPS';
+    | 'EXTERNAL_LINK_MUST_BE_HTTPS'
+    | 'INVALID_IMAGE_URL'
+    | 'MISSING_IMAGE_ALT'
+    | 'INVALID_FEATURED_PHOTO';
   field: string;
   message: string;
 }
@@ -75,6 +82,31 @@ const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const YEAR_IN_SLUG_REGEX = /(?:^|-)(?:19\d{2}|20\d{2})(?:-|$)/;
 const RAW_HTML_TAG_REGEX =
   /<\s*\/?\s*[a-zA-Z][a-zA-Z0-9:-]*(?:\s+[^>]*)?>|<!--[\s\S]*?-->/;
+const STATIC_BLOG_IMAGE_REGEX =
+  /^\/blog\/[a-z0-9][a-z0-9/_-]*\.(?:webp|png|jpe?g)$/i;
+const MEDIA_BLOG_IMAGE_REGEX =
+  /^\/media\/blog\/[a-z0-9_-]{8,64}(?:\.webp)?$/i;
+const MARKDOWN_IMAGE_LINE_REGEX =
+  /^!\[([^\]]*)\]\(\s*([^\s)]+)(?:\s+"([^"]*)")?\s*\)$/;
+
+/**
+ * Vérifie qu'un chemin d'image d'article est strictement de même origine
+ * (`/blog/*.webp|jpg|jpeg|png` ou `/media/blog/<id>`), sans SVG, sans URL externe,
+ * sans `data:`, sans `javascript:` et sans traversée de répertoire (`..`).
+ */
+export function isValidSameOriginBlogImageSrc(
+  rawSrc: string | undefined | null
+): boolean {
+  if (!rawSrc || typeof rawSrc !== 'string') return false;
+  const src = rawSrc.trim();
+  if (!src || src.length > 256) return false;
+  if (!src.startsWith('/') || src.startsWith('//')) return false;
+  if (src.includes('..') || src.includes('\\') || src.includes('?') || src.includes('#')) {
+    return false;
+  }
+  if (/\.svgz?$/i.test(src)) return false;
+  return STATIC_BLOG_IMAGE_REGEX.test(src) || MEDIA_BLOG_IMAGE_REGEX.test(src);
+}
 
 /**
  * Vérifie si une chaîne contient du HTML brut.
@@ -171,6 +203,8 @@ export function parseRestrictedBlogMarkdown(
   let hasH1 = false;
   const links: ParsedMarkdownLink[] = [];
   const insecureExternalLinks: string[] = [];
+  const invalidImages: string[] = [];
+  let missingImageAlts = 0;
   const sections: BlogContentSection[] = [];
   const tableOfContents: BlogTocItem[] = [];
   const usedIds = new Set<string>();
@@ -379,6 +413,49 @@ export function parseRestrictedBlogMarkdown(
       continue;
     }
 
+    // Image Markdown restreinte : ![alt](src "caption") ou ![alt](src)
+    const imageMatch = trimmed.match(MARKDOWN_IMAGE_LINE_REGEX);
+    if (imageMatch) {
+      const alt = (imageMatch[1] || '').trim();
+      const src = (imageMatch[2] || '').trim();
+      const caption = (imageMatch[3] || '').trim();
+      if (!alt) {
+        missingImageAlts++;
+      }
+      if (!isValidSameOriginBlogImageSrc(src)) {
+        invalidImages.push(src);
+      } else if (alt) {
+        const sec = ensureSection();
+        sec.image = {
+          src,
+          width: 1200,
+          height: 675,
+          alt,
+          ...(caption ? { caption } : {}),
+        };
+      }
+      i++;
+      continue;
+    }
+
+    // Liste numérotée (1. étape)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const sec = ensureSection();
+      if (!sec.orderedSteps) {
+        sec.orderedSteps = [];
+      }
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const stepText = lines[i].trim().replace(/^\d+\.\s+/, '').trim();
+        if (stepText) {
+          sec.orderedSteps.push(
+            normalizeMarkdownLinksInText(stepText, links, insecureExternalLinks)
+          );
+        }
+        i++;
+      }
+      continue;
+    }
+
     // Liste à puces (- item ou * item)
     if (/^[-*]\s+/.test(trimmed)) {
       const sec = ensureSection();
@@ -407,6 +484,8 @@ export function parseRestrictedBlogMarkdown(
         /^:::\s*/.test(l) ||
         /^>\s*/.test(l) ||
         /^[-*]\s+/.test(l) ||
+        /^\d+\.\s+/.test(l) ||
+        MARKDOWN_IMAGE_LINE_REGEX.test(l) ||
         (l.startsWith('|') && l.endsWith('|'))
       ) {
         break;
@@ -441,6 +520,7 @@ export function parseRestrictedBlogMarkdown(
   }
 
   const plainWords = raw
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/[#*|:`>-]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
@@ -464,6 +544,18 @@ export function parseRestrictedBlogMarkdown(
       message: 'Les liens externes doivent obligatoirement utiliser le protocole chiffré HTTPS.',
     });
   }
+  if (invalidImages.length > 0) {
+    errors.push({
+      code: 'INVALID_IMAGE_URL',
+      message: `Image non autorisée (${invalidImages[0]}) : utilisez uniquement un chemin de même origine (/blog/*.webp|jpg|png ou /media/blog/<id>), jamais d'URL externe ni de SVG.`,
+    });
+  }
+  if (missingImageAlts > 0) {
+    errors.push({
+      code: 'MISSING_IMAGE_ALT',
+      message: 'Chaque image dans le corps de l’article doit posséder un texte alternatif (alt) non vide.',
+    });
+  }
 
   const externalLinks = links.filter((l) => l.isExternal);
 
@@ -477,6 +569,8 @@ export function parseRestrictedBlogMarkdown(
     hasH1,
     hasRawHtml,
     insecureExternalLinks,
+    invalidImages,
+    missingImageAlts,
     errors,
   };
 }
@@ -502,6 +596,18 @@ export function sectionsToRestrictedMarkdown(
       }
     }
 
+    if (sec.image && sec.image.src && sec.image.alt) {
+      const safeAlt = sec.image.alt.replace(/[\[\]]/g, '').trim();
+      const safeCaption = sec.image.caption
+        ? sec.image.caption.replace(/"/g, "'").trim()
+        : '';
+      blocks.push(
+        safeCaption
+          ? `![${safeAlt}](${sec.image.src.trim()} "${safeCaption}")`
+          : `![${safeAlt}](${sec.image.src.trim()})`
+      );
+    }
+
     if (Array.isArray(sec.subheadings)) {
       for (const sub of sec.subheadings) {
         if (sub?.title) {
@@ -511,6 +617,12 @@ export function sectionsToRestrictedMarkdown(
           }
         }
       }
+    }
+
+    if (Array.isArray(sec.orderedSteps) && sec.orderedSteps.length > 0) {
+      blocks.push(
+        sec.orderedSteps.map((step, idx) => `${idx + 1}. ${step.trim()}`).join('\n')
+      );
     }
 
     if (Array.isArray(sec.bullets) && sec.bullets.length > 0) {
@@ -554,6 +666,7 @@ export interface ValidateBlogTranslationParams {
   faq?: BlogFaqItem[];
   sources?: BlogExternalSource[];
   internalLinks?: BlogInternalLink[];
+  featuredPhoto?: BlogFeaturedPhoto | null;
   existingSlugsInLocale?: Iterable<string>;
 }
 
@@ -689,6 +802,51 @@ export function validateBlogTranslationInput(
     });
   }
 
+  if (parsedMarkdown.invalidImages.length > 0) {
+    errors.push({
+      code: 'INVALID_IMAGE_URL',
+      field: 'body_markdown',
+      message: `Image non autorisée (${parsedMarkdown.invalidImages[0]}) : seul un chemin de même origine (/blog/*.webp|jpg|png ou /media/blog/<id>) sans SVG est accepté.`,
+    });
+  }
+
+  if (parsedMarkdown.missingImageAlts > 0) {
+    errors.push({
+      code: 'MISSING_IMAGE_ALT',
+      field: 'body_markdown',
+      message:
+        'Chaque image intégrée dans le corps doit avoir un texte alternatif (alt) renseigné.',
+    });
+  }
+
+  if (params.featuredPhoto && params.featuredPhoto.src) {
+    const fp = params.featuredPhoto;
+    const localeKey = params.locale as BlogLocale;
+    const altInLocale = String(fp.alt?.[localeKey] || '').trim();
+    if (!isValidSameOriginBlogImageSrc(fp.src)) {
+      errors.push({
+        code: 'INVALID_FEATURED_PHOTO',
+        field: 'featuredPhoto',
+        message:
+          'La photo d’en-tête doit utiliser un chemin de même origine (/blog/*.webp|jpg|png ou /media/blog/<id>), jamais un lien externe ni un SVG.',
+      });
+    }
+    if (!Number.isFinite(fp.width) || fp.width <= 0 || !Number.isFinite(fp.height) || fp.height <= 0) {
+      errors.push({
+        code: 'INVALID_FEATURED_PHOTO',
+        field: 'featuredPhoto',
+        message: 'La photo d’en-tête doit déclarer des dimensions width et height valides.',
+      });
+    }
+    if (!altInLocale) {
+      errors.push({
+        code: 'MISSING_IMAGE_ALT',
+        field: 'featuredPhoto',
+        message: `Le texte alternatif (alt) de la photo d’en-tête est obligatoire pour la langue "${params.locale}".`,
+      });
+    }
+  }
+
   // 6. Avertissements non bloquants (longueur, FAQ, sources)
   if (parsedMarkdown.wordCount < 250) {
     warnings.push({
@@ -755,6 +913,7 @@ export function validateStaticBlogRepository(articles: BlogArticle[]): {
         faq: tr.faq,
         sources: tr.sources,
         internalLinks: tr.internalLinks,
+        featuredPhoto: article.featuredPhoto,
         existingSlugsInLocale: existing,
       });
       existing.add(tr.localizedSlug.toLowerCase());

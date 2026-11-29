@@ -1,9 +1,30 @@
 import {
   BLOG_ARTICLES,
+  BLOG_AUTHORS,
+  BLOG_HUB_LOCALES,
+  getBlogArticlePath,
   type BlogArticle,
   type BlogCategoryId,
+  type BlogCategoryKey,
+  type BlogContentSection,
+  type BlogFaqItem,
+  type BlogFeaturedIllustration,
+  type BlogFeaturedPhoto,
+  type BlogInternalLink,
+  type BlogLocale,
+  type ResolvedBlogArticle,
 } from '../../data/blogArticles.ts';
 import {
+  getLocalizedPagePath,
+  isPlatformPageKey,
+  LOCALES_CONFIG,
+  type PageKey,
+  type PlatformPageKey,
+  type SupportedLocale,
+} from '../../i18n/config.ts';
+import {
+  parseRestrictedBlogMarkdown,
+  sectionsToRestrictedMarkdown,
   validateBlogTranslationInput,
   type BlogValidationIssue,
   type BlogValidationWarning,
@@ -32,7 +53,77 @@ export const BLOG_ADMIN_PERMISSIONS: readonly AdminPermission[] = [
   'blog.publish',
 ];
 
-export type AdminBlogStatusFilter = 'all' | 'published' | 'draft';
+export type AdminBlogStatusFilter = 'all' | 'published' | 'draft' | 'trashed';
+
+export type BlogToolKey =
+  | 'tiktok'
+  | 'instagram'
+  | 'x'
+  | 'facebook'
+  | 'linkedin'
+  | 'split_image'
+  | 'video_to_mp3';
+
+export const ALL_BLOG_TOOL_OPTIONS: ReadonlyArray<{
+  key: BlogToolKey;
+  label: string;
+}> = [
+  { key: 'tiktok', label: 'Téléchargeur TikTok' },
+  { key: 'instagram', label: 'Téléchargeur Instagram (Reels / Stories)' },
+  { key: 'x', label: 'Téléchargeur X / Twitter' },
+  { key: 'facebook', label: 'Téléchargeur Facebook' },
+  { key: 'linkedin', label: 'Photo de profil LinkedIn' },
+  { key: 'split_image', label: 'Découpeur d’image (Split Image)' },
+  { key: 'video_to_mp3', label: 'Convertisseur Vidéo → MP3' },
+] as const;
+
+export const ALL_EDITOR_LOCALES: ReadonlyArray<{
+  code: BlogLocale;
+  label: string;
+}> = BLOG_HUB_LOCALES.map((code) => ({
+  code,
+  label: `${LOCALES_CONFIG[code]?.nativeName || code.toUpperCase()} (${code.toUpperCase()})`,
+}));
+
+export function resolveToolRouteForLocale(
+  toolKey: BlogToolKey,
+  locale: SupportedLocale
+): string {
+  return getLocalizedPagePath(locale, toolKey as PageKey);
+}
+
+export function inferToolKeyFromRouteOrPlatform(
+  primaryPlatform?: string | null,
+  toolRoute?: string | null,
+  category?: string | null
+): BlogToolKey {
+  if (
+    primaryPlatform === 'tiktok' ||
+    primaryPlatform === 'instagram' ||
+    primaryPlatform === 'x' ||
+    primaryPlatform === 'facebook' ||
+    primaryPlatform === 'linkedin'
+  ) {
+    return primaryPlatform;
+  }
+  const route = (toolRoute || '').toLowerCase();
+  if (route.includes('mp3')) return 'video_to_mp3';
+  if (route.includes('split') || route.includes('decoup') || route.includes('divid') || route.includes('teilen')) {
+    return 'split_image';
+  }
+  if (route.includes('linkedin')) return 'linkedin';
+  if (route.includes('instagram') || route.includes('reel')) return 'instagram';
+  if (route.includes('facebook')) return 'facebook';
+  if (route.includes('twitter') || route.includes('-x-')) return 'x';
+  if (route.includes('tiktok')) return 'tiktok';
+
+  if (category === 'instagram-guides') return 'instagram';
+  if (category === 'facebook-guides') return 'facebook';
+  if (category === 'x-twitter-guides') return 'x';
+  if (category === 'linkedin-guides') return 'linkedin';
+  if (category === 'video-audio' || category === 'audio') return 'video_to_mp3';
+  return 'tiktok';
+}
 
 export interface AdminBlogTranslationSummary {
   locale: string;
@@ -49,9 +140,56 @@ export interface AdminBlogArticleItem {
   publishedAt: string;
   updatedAt: string;
   authorName: string;
+  createdBy?: string;
   primaryToolRoute?: string;
+  primaryPlatform?: PlatformPageKey;
+  featured?: boolean;
+  featuredPhotoSrc?: string;
   inD1: boolean;
   translations: AdminBlogTranslationSummary[];
+}
+
+export interface D1AdminArticleDetail {
+  id: string;
+  category: string;
+  toolRoute?: string | null;
+  secondaryToolRoute?: string | null;
+  primaryPlatform?: string | null;
+  featured?: boolean;
+  relatedArticleIds?: string[];
+  featuredPhoto?: BlogFeaturedPhoto | null;
+  featuredImage?: BlogFeaturedIllustration | null;
+  status: 'published' | 'draft' | 'in_review' | 'trashed';
+  createdBy?: string;
+  publishedAt?: string | null;
+  updatedAt?: number;
+  translations?: Record<
+    string,
+    {
+      locale: string;
+      slug: string;
+      title: string;
+      excerpt?: string;
+      metaTitle?: string;
+      metaDescription?: string;
+      primaryKeyword?: string;
+      secondaryKeywords?: string[];
+      searchIntent?: string;
+      readingTimeMinutes?: number;
+      quickAnswer?: string;
+      keyTakeaways?: string[];
+      introduction?: string[];
+      sections?: BlogContentSection[];
+      faq?: BlogFaqItem[];
+      ctaTitle?: string;
+      ctaDescription?: string;
+      ctaButtonLabel?: string;
+      internalLinks?: BlogInternalLink[];
+      sources?: Array<{ title?: string; label?: string; publisher?: string; url: string }>;
+      bodyMarkdown?: string;
+      status: 'published' | 'draft' | 'in_review' | 'trashed';
+    }
+  >;
 }
 
 export function hasBlogPermission(
@@ -126,27 +264,61 @@ export function normalizeLegacyAdminTab(
   return { tab };
 }
 
+export function canWriteBlogArticle(
+  user: Pick<AdminUserProfile, 'isOwner' | 'permissions'> | null
+): boolean {
+  if (!user) return false;
+  if (user.isOwner) return true;
+  const perms = user.permissions || [];
+  return perms.includes('blog.write') || perms.includes('blog.edit_all');
+}
+
+export function canEditAnyBlogArticle(
+  user: Pick<AdminUserProfile, 'isOwner' | 'permissions'> | null
+): boolean {
+  if (!user) return false;
+  if (user.isOwner) return true;
+  return (user.permissions || []).includes('blog.edit_all');
+}
+
+export function canDeleteBlogArticle(
+  user: Pick<AdminUserProfile, 'isOwner' | 'permissions'> | null
+): boolean {
+  if (!user) return false;
+  if (user.isOwner) return true;
+  return (user.permissions || []).includes('blog.delete');
+}
+
+export function canPublishBlogArticle(
+  user: Pick<AdminUserProfile, 'isOwner' | 'permissions'> | null
+): boolean {
+  if (!user) return false;
+  if (user.isOwner) return true;
+  return (user.permissions || []).includes('blog.publish');
+}
+
+export function canEditSpecificBlogArticle(
+  user: Pick<AdminUserProfile, 'isOwner' | 'permissions' | 'login'> | null,
+  article: Pick<AdminBlogArticleItem, 'inD1' | 'createdBy'>
+): boolean {
+  if (!user) return false;
+  if (user.isOwner) return true;
+  const perms = user.permissions || [];
+  if (perms.includes('blog.edit_all')) return true;
+  if (
+    perms.includes('blog.write') &&
+    article.inD1 &&
+    article.createdBy &&
+    article.createdBy.toLowerCase() === user.login.toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function buildUnifiedAdminBlogArticles(
   staticArticles: readonly BlogArticle[] = BLOG_ARTICLES,
-  d1Articles: Array<{
-    id: string;
-    category: string;
-    status: 'published' | 'draft' | 'in_review' | 'trashed';
-    publishedAt?: string | null;
-    updatedAt?: number;
-    createdBy?: string;
-    toolRoute?: string | null;
-    translations?: Record<
-      string,
-      {
-        locale: string;
-        slug: string;
-        title: string;
-        status: 'published' | 'draft' | 'in_review' | 'trashed';
-        readingTimeMinutes?: number;
-      }
-    >;
-  }> = []
+  d1Articles: D1AdminArticleDetail[] = []
 ): AdminBlogArticleItem[] {
   const d1Map = new Map(d1Articles.map((a) => [a.id, a]));
   const result: AdminBlogArticleItem[] = [];
@@ -184,6 +356,11 @@ export function buildUnifiedAdminBlogArticles(
       }
     }
 
+    const effectivePhotoSrc =
+      d1Art && 'featuredPhoto' in d1Art
+        ? d1Art.featuredPhoto?.src
+        : staticArt.featuredPhoto?.src;
+
     result.push({
       id: staticArt.id,
       category: d1Art?.category || staticArt.category,
@@ -193,7 +370,14 @@ export function buildUnifiedAdminBlogArticles(
         ? new Date(d1Art.updatedAt).toISOString().slice(0, 10)
         : staticArt.updatedAt,
       authorName: staticArt.author.name,
+      createdBy: d1Art?.createdBy,
       primaryToolRoute: d1Art?.toolRoute || staticArt.primaryToolRoute,
+      primaryPlatform:
+        (d1Art?.primaryPlatform as PlatformPageKey | undefined) ||
+        staticArt.primaryPlatform,
+      featured:
+        d1Art?.featured !== undefined ? d1Art.featured : staticArt.featured,
+      featuredPhotoSrc: effectivePhotoSrc || undefined,
       inD1: Boolean(d1Art),
       translations,
     });
@@ -220,7 +404,11 @@ export function buildUnifiedAdminBlogArticles(
         ? new Date(d1Art.updatedAt).toISOString().slice(0, 10)
         : '—',
       authorName: d1Art.createdBy || 'VIDNEX Editorial',
+      createdBy: d1Art.createdBy,
       primaryToolRoute: d1Art.toolRoute || undefined,
+      primaryPlatform: d1Art.primaryPlatform as PlatformPageKey | undefined,
+      featured: Boolean(d1Art.featured),
+      featuredPhotoSrc: d1Art.featuredPhoto?.src || undefined,
       inD1: true,
       translations,
     });
@@ -242,12 +430,22 @@ export function filterAdminBlogArticles(
   const q = (options.searchQuery || '').trim().toLowerCase();
 
   return articles.filter((art) => {
-    if (statusFilter === 'published' && art.status !== 'published') {
-      return false;
+    if (statusFilter === 'trashed') {
+      if (art.status !== 'trashed') return false;
+    } else {
+      if (art.status === 'trashed') return false;
+      if (statusFilter === 'published' && art.status !== 'published') {
+        return false;
+      }
+      if (
+        statusFilter === 'draft' &&
+        art.status !== 'draft' &&
+        art.status !== 'in_review'
+      ) {
+        return false;
+      }
     }
-    if (statusFilter === 'draft' && art.status !== 'draft') {
-      return false;
-    }
+
     if (
       categoryFilter !== 'all' &&
       categoryFilter !== '' &&
@@ -266,13 +464,47 @@ export function filterAdminBlogArticles(
   });
 }
 
-export function canWriteBlogArticle(
-  user: Pick<AdminUserProfile, 'isOwner' | 'permissions'> | null
-): boolean {
-  if (!user) return false;
-  if (user.isOwner) return true;
-  const perms = user.permissions || [];
-  return perms.includes('blog.write') || perms.includes('blog.edit_all');
+export interface PerLocaleBlogStats {
+  locale: BlogLocale;
+  published: number;
+  draft: number;
+  total: number;
+}
+
+/**
+ * Computes real per-locale published/draft translation counts across all 10 blog languages,
+ * excluding trashed articles.
+ */
+export function computePerLocaleBlogStats(
+  articles: readonly AdminBlogArticleItem[]
+): PerLocaleBlogStats[] {
+  const counts = new Map<BlogLocale, { published: number; draft: number }>();
+  for (const loc of BLOG_HUB_LOCALES) {
+    counts.set(loc, { published: 0, draft: 0 });
+  }
+
+  for (const art of articles) {
+    if (art.status === 'trashed') continue;
+    for (const tr of art.translations) {
+      const bucket = counts.get(tr.locale as BlogLocale);
+      if (!bucket) continue;
+      if (art.status === 'published' && tr.status === 'published') {
+        bucket.published++;
+      } else if (tr.status !== 'trashed') {
+        bucket.draft++;
+      }
+    }
+  }
+
+  return BLOG_HUB_LOCALES.map((loc) => {
+    const b = counts.get(loc) || { published: 0, draft: 0 };
+    return {
+      locale: loc,
+      published: b.published,
+      draft: b.draft,
+      total: b.published + b.draft,
+    };
+  });
 }
 
 export function slugifyBlogIdentifier(input: string): string {
@@ -290,6 +522,12 @@ export function slugifyBlogIdentifier(input: string): string {
     .join('-');
 
   return withoutYears;
+}
+
+export function countBlogWords(text: string): number {
+  const clean = (text || '').trim();
+  if (!clean) return 0;
+  return clean.split(/\s+/).filter(Boolean).length;
 }
 
 export interface BlogDraftEditorFormInput {
@@ -393,3 +631,448 @@ export function buildDraftCreatePayload(form: BlogDraftEditorFormInput): {
   };
 }
 
+export interface BlogFullEditorFormState {
+  mode: 'create' | 'edit';
+  articleId: string;
+  category: BlogCategoryId;
+  toolKey: BlogToolKey;
+  featured: boolean;
+  featuredPhoto: BlogFeaturedPhoto | null;
+  featuredImage: BlogFeaturedIllustration | null;
+  relatedArticleIds: string[];
+  articleStatus: 'published' | 'draft' | 'in_review' | 'trashed';
+  publishedAt: string | null;
+  locale: BlogLocale;
+  slug: string;
+  slugLocked: boolean;
+  translationStatus: 'published' | 'draft' | 'in_review' | 'trashed';
+  title: string;
+  excerpt: string;
+  metaTitle: string;
+  metaDescription: string;
+  primaryKeyword: string;
+  secondaryKeywordsText: string;
+  searchIntent: string;
+  quickAnswer: string;
+  keyTakeawaysText: string;
+  introductionText: string;
+  bodyMarkdown: string;
+  faq: BlogFaqItem[];
+  internalLinks: BlogInternalLink[];
+  sources: Array<{ title: string; publisher: string; url: string }>;
+  ctaTitle: string;
+  ctaDescription: string;
+  ctaButtonLabel: string;
+}
+
+export function createEmptyBlogEditorState(
+  locale: BlogLocale = 'fr'
+): BlogFullEditorFormState {
+  return {
+    mode: 'create',
+    articleId: '',
+    category: 'tiktok-guides',
+    toolKey: 'tiktok',
+    featured: false,
+    featuredPhoto: null,
+    featuredImage: null,
+    relatedArticleIds: [],
+    articleStatus: 'draft',
+    publishedAt: null,
+    locale,
+    slug: '',
+    slugLocked: false,
+    translationStatus: 'draft',
+    title: '',
+    excerpt: '',
+    metaTitle: '',
+    metaDescription: '',
+    primaryKeyword: '',
+    secondaryKeywordsText: '',
+    searchIntent: 'informational',
+    quickAnswer: '',
+    keyTakeawaysText: '',
+    introductionText: '',
+    bodyMarkdown:
+      '## Pourquoi vérifier le format avant le téléchargement\n\nExpliquez ici les étapes techniques pour récupérer un flux public en haute définition.\n\n1. Copier le lien public de la publication\n2. Coller le lien dans VIDNEX\n3. Enregistrer le fichier MP4 original\n\n:::conseil\nTestez toujours la lecture audio avant d’archiver votre fichier MP4.\n:::',
+    faq: [],
+    internalLinks: [],
+    sources: [],
+    ctaTitle: '',
+    ctaDescription: '',
+    ctaButtonLabel: '',
+  };
+}
+
+/**
+ * Losslessly hydrates the full editor state from either a D1 article detail or a static BlogArticle
+ * (or a merge of both when editing a static article already partially imported in D1).
+ */
+export function buildEditorStateFromSource(params: {
+  articleId: string;
+  locale: BlogLocale;
+  staticArticle?: BlogArticle | null;
+  d1Article?: D1AdminArticleDetail | null;
+}): BlogFullEditorFormState {
+  const { articleId, locale, staticArticle, d1Article } = params;
+  const staticTr = staticArticle?.translations[locale];
+  const d1Tr = d1Article?.translations?.[locale];
+
+  const category = (d1Article?.category ||
+    staticArticle?.category ||
+    'tutorials') as BlogCategoryId;
+  const toolKey = inferToolKeyFromRouteOrPlatform(
+    d1Article?.primaryPlatform || staticArticle?.primaryPlatform,
+    d1Article?.toolRoute || staticArticle?.primaryToolRoute,
+    category
+  );
+
+  const articleStatus = (d1Article?.status ||
+    staticArticle?.status ||
+    'draft') as BlogFullEditorFormState['articleStatus'];
+
+  const translationStatus = (d1Tr?.status ||
+    staticTr?.translationStatus ||
+    (articleStatus === 'published' ? 'published' : 'draft')) as BlogFullEditorFormState['translationStatus'];
+
+  const slug = d1Tr?.slug || staticTr?.localizedSlug || '';
+  const isAlreadyPublished =
+    Boolean(slug) &&
+    (articleStatus === 'published' || translationStatus === 'published');
+
+  const bodyMarkdown =
+    d1Tr?.bodyMarkdown?.trim() ||
+    (d1Tr?.sections && d1Tr.sections.length > 0
+      ? sectionsToRestrictedMarkdown(d1Tr.sections)
+      : '') ||
+    (staticTr?.content && staticTr.content.length > 0
+      ? sectionsToRestrictedMarkdown(staticTr.content)
+      : '');
+
+  const rawSources = d1Tr?.sources ?? staticTr?.sources ?? [];
+  const sources = rawSources.map((s) => ({
+    title: String(s.title || ('label' in s ? s.label : '') || '').trim(),
+    publisher: String(s.publisher || '').trim(),
+    url: String(s.url || '').trim(),
+  }));
+
+  const featuredPhoto =
+    d1Article && 'featuredPhoto' in d1Article
+      ? d1Article.featuredPhoto ?? null
+      : staticArticle?.featuredPhoto ?? null;
+
+  const featuredImage =
+    d1Article?.featuredImage ?? staticArticle?.featuredImage ?? null;
+
+  const introduction = d1Tr?.introduction ?? staticTr?.introduction ?? [];
+  const secondaryKeywords =
+    d1Tr?.secondaryKeywords ?? staticTr?.secondaryKeywords ?? [];
+  const keyTakeaways = d1Tr?.keyTakeaways ?? staticTr?.keyTakeaways ?? [];
+
+  return {
+    mode: 'edit',
+    articleId,
+    category,
+    toolKey,
+    featured:
+      d1Article?.featured !== undefined
+        ? Boolean(d1Article.featured)
+        : Boolean(staticArticle?.featured),
+    featuredPhoto: featuredPhoto
+      ? {
+          src: featuredPhoto.src,
+          width: featuredPhoto.width,
+          height: featuredPhoto.height,
+          alt: { ...(featuredPhoto.alt || {}) },
+          ...(featuredPhoto.caption
+            ? { caption: { ...featuredPhoto.caption } }
+            : {}),
+        }
+      : null,
+    featuredImage,
+    relatedArticleIds:
+      d1Article?.relatedArticleIds && d1Article.relatedArticleIds.length > 0
+        ? [...d1Article.relatedArticleIds]
+        : [...(staticArticle?.relatedArticleIds || [])],
+    articleStatus,
+    publishedAt: d1Article?.publishedAt || staticArticle?.publishedAt || null,
+    locale,
+    slug,
+    slugLocked: isAlreadyPublished,
+    translationStatus,
+    title: d1Tr?.title ?? staticTr?.title ?? '',
+    excerpt: d1Tr?.excerpt ?? staticTr?.excerpt ?? '',
+    metaTitle: d1Tr?.metaTitle ?? staticTr?.metaTitle ?? '',
+    metaDescription: d1Tr?.metaDescription ?? staticTr?.metaDescription ?? '',
+    primaryKeyword: d1Tr?.primaryKeyword ?? staticTr?.primaryKeyword ?? '',
+    secondaryKeywordsText: secondaryKeywords.join(', '),
+    searchIntent: d1Tr?.searchIntent ?? staticTr?.searchIntent ?? 'informational',
+    quickAnswer: d1Tr?.quickAnswer ?? staticTr?.quickAnswer ?? '',
+    keyTakeawaysText: keyTakeaways.join('\n'),
+    introductionText: introduction.join('\n\n'),
+    bodyMarkdown,
+    faq: (d1Tr?.faq ?? staticTr?.faq ?? []).map((item) => ({
+      question: item.question,
+      answer: item.answer,
+    })),
+    internalLinks: (d1Tr?.internalLinks ?? staticTr?.internalLinks ?? []).map(
+      (l) => ({ ...l })
+    ),
+    sources,
+    ctaTitle: d1Tr?.ctaTitle ?? staticTr?.ctaTitle ?? '',
+    ctaDescription: d1Tr?.ctaDescription ?? staticTr?.ctaDescription ?? '',
+    ctaButtonLabel: d1Tr?.ctaButtonLabel ?? staticTr?.ctaButtonLabel ?? '',
+  };
+}
+
+/**
+ * Validates all fields and builds the complete `POST /api/admin/blog` create/update payload.
+ */
+export function buildFullArticleSavePayload(
+  form: BlogFullEditorFormState,
+  existingSlugsInLocale: string[] = []
+): {
+  valid: boolean;
+  errors: BlogValidationIssue[];
+  warnings: BlogValidationWarning[];
+  wordCount: number;
+  payload: Record<string, unknown>;
+} {
+  const id = form.articleId.trim().toLowerCase();
+  const locale = form.locale;
+  const slug = form.slug.trim().toLowerCase();
+  const title = form.title.trim();
+  const excerpt = form.excerpt.trim();
+  const metaTitle = form.metaTitle.trim();
+  const metaDescription = form.metaDescription.trim();
+  const primaryKeyword = form.primaryKeyword.trim();
+  const secondaryKeywords = form.secondaryKeywordsText
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const searchIntent = form.searchIntent.trim();
+  const quickAnswer = form.quickAnswer.trim();
+  const keyTakeaways = form.keyTakeawaysText
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const introduction = form.introductionText
+    .split(/\r?\n\s*\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const bodyMarkdown = form.bodyMarkdown.trim();
+
+  const faq = form.faq
+    .map((item) => ({
+      question: (item.question || '').trim(),
+      answer: (item.answer || '').trim(),
+    }))
+    .filter((item) => item.question && item.answer);
+
+  const internalLinks = form.internalLinks
+    .map((item) => ({
+      ...item,
+      label: (item.label || '').trim(),
+      description: item.description ? item.description.trim() : undefined,
+      route: item.route ? item.route.trim() : undefined,
+    }))
+    .filter((item) => item.label && (item.route || item.targetType));
+
+  const sources = form.sources
+    .map((s) => ({
+      title: (s.title || '').trim(),
+      label: (s.title || '').trim(),
+      publisher: (s.publisher || '').trim(),
+      url: (s.url || '').trim(),
+    }))
+    .filter((s) => s.title && s.url);
+
+  const validation = validateBlogTranslationInput({
+    locale,
+    slug,
+    title,
+    excerpt,
+    metaTitle,
+    metaDescription,
+    bodyMarkdown,
+    faq,
+    sources,
+    internalLinks,
+    featuredPhoto: form.featuredPhoto,
+    existingSlugsInLocale,
+  });
+
+  const errors: BlogValidationIssue[] = [...validation.errors];
+  if (!id || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) {
+    errors.unshift({
+      code: 'INVALID_SLUG_FORMAT',
+      field: 'id',
+      message:
+        "L'identifiant de l'article doit contenir uniquement des lettres latines minuscules, chiffres et tirets.",
+    });
+  }
+
+  const toolRoute = resolveToolRouteForLocale(form.toolKey, locale);
+  const primaryPlatform: PlatformPageKey | null = isPlatformPageKey(form.toolKey)
+    ? form.toolKey
+    : null;
+
+  const payload: Record<string, unknown> = {
+    action: form.mode === 'edit' ? 'update' : 'create',
+    id,
+    category: form.category || 'tutorials',
+    toolRoute,
+    primaryPlatform,
+    featured: form.featured,
+    featuredPhoto: form.featuredPhoto,
+    featuredImage: form.featuredImage,
+    relatedArticleIds: form.relatedArticleIds,
+    ...(form.mode === 'create' ? { status: 'draft' } : {}),
+    translations: {
+      [locale]: {
+        locale,
+        slug,
+        title,
+        excerpt,
+        metaTitle,
+        metaDescription,
+        primaryKeyword,
+        secondaryKeywords,
+        searchIntent,
+        quickAnswer: quickAnswer || null,
+        keyTakeaways,
+        introduction,
+        bodyMarkdown,
+        faq,
+        internalLinks,
+        sources,
+        ctaTitle: form.ctaTitle.trim() || null,
+        ctaDescription: form.ctaDescription.trim() || null,
+        ctaButtonLabel: form.ctaButtonLabel.trim() || null,
+        ...(form.mode === 'create'
+          ? { status: 'draft' }
+          : { status: form.translationStatus }),
+      },
+    },
+  };
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings: validation.warnings,
+    wordCount: validation.parsedMarkdown?.wordCount || 0,
+    payload,
+  };
+}
+
+/**
+ * Builds a real-time `ResolvedBlogArticle` from the current editor form state
+ * for live side-by-side preview using `<BlogArticleView overrideResolved={...} />`.
+ */
+export function buildPreviewResolvedArticle(
+  form: BlogFullEditorFormState
+): ResolvedBlogArticle {
+  const parsed = parseRestrictedBlogMarkdown(form.bodyMarkdown || '');
+  const nowDate = new Date().toISOString().slice(0, 10);
+  const locale = form.locale;
+  const slug = form.slug.trim() || form.articleId.trim() || 'apercu-article';
+  const introduction = form.introductionText
+    .split(/\r?\n\s*\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const secondaryKeywords = form.secondaryKeywordsText
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const keyTakeaways = form.keyTakeawaysText
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const validCategory: BlogCategoryKey = (
+    [
+      'tiktok-guides',
+      'instagram-guides',
+      'facebook-guides',
+      'x-twitter-guides',
+      'linkedin-guides',
+      'video-audio',
+      'troubleshooting',
+      'privacy-safety',
+      'tutorials',
+    ].includes(form.category)
+      ? form.category
+      : 'tutorials'
+  ) as BlogCategoryKey;
+
+  const fallbackDiagram: BlogFeaturedIllustration = form.featuredImage || {
+    diagramType: 'tiktok-cdn-diagnostics',
+    alt: {
+      en: form.title.trim() || 'VIDNEX preview illustration',
+      fr: form.title.trim() || 'Illustration d’aperçu VIDNEX',
+    },
+    caption: {
+      en: 'VIDNEX Editorial Guide',
+      fr: 'Guide éditorial VIDNEX',
+    },
+  };
+
+  const article: BlogArticle = {
+    id: form.articleId.trim() || 'preview-article',
+    status: 'published',
+    featured: form.featured,
+    category: validCategory,
+    primaryPlatform: isPlatformPageKey(form.toolKey) ? form.toolKey : undefined,
+    primaryToolRoute: resolveToolRouteForLocale(form.toolKey, locale),
+    author: BLOG_AUTHORS.editorialTeam,
+    featuredImage: fallbackDiagram,
+    featuredPhoto: form.featuredPhoto || undefined,
+    publishedAt: form.publishedAt || nowDate,
+    updatedAt: nowDate,
+    relatedArticleIds: form.relatedArticleIds,
+    translations: {},
+  };
+
+  const translation = {
+    locale,
+    localizedSlug: slug,
+    translationStatus: 'published' as const,
+    publishedAt: form.publishedAt || nowDate,
+    updatedAt: nowDate,
+    title: form.title.trim() || 'Titre de l’article (aperçu en direct)',
+    excerpt: form.excerpt.trim() || 'Extrait affiché sur les cartes du blog.',
+    metaTitle: form.metaTitle.trim() || form.title.trim(),
+    metaDescription: form.metaDescription.trim() || form.excerpt.trim(),
+    primaryKeyword: form.primaryKeyword.trim(),
+    secondaryKeywords,
+    searchIntent: form.searchIntent.trim(),
+    readingTimeMinutes: Math.max(1, Math.ceil((parsed.wordCount || 120) / 200)),
+    quickAnswer: form.quickAnswer.trim() || undefined,
+    keyTakeaways,
+    introduction,
+    tableOfContents: parsed.tableOfContents,
+    content: parsed.content,
+    faq: form.faq.filter((f) => f.question.trim() && f.answer.trim()),
+    ctaTitle: form.ctaTitle.trim() || undefined,
+    ctaDescription: form.ctaDescription.trim() || undefined,
+    ctaButtonLabel: form.ctaButtonLabel.trim() || undefined,
+    internalLinks: form.internalLinks.filter(
+      (l) => l.label.trim() && (l.route || l.targetType)
+    ),
+    sources: form.sources
+      .filter((s) => s.title.trim() && s.url.trim())
+      .map((s) => ({
+        title: s.title.trim(),
+        publisher: s.publisher.trim() || 'Source',
+        url: s.url.trim(),
+      })),
+  };
+
+  article.translations[locale] = translation;
+
+  return {
+    article,
+    translation,
+    canonicalPath: getBlogArticlePath(locale, slug),
+  };
+}

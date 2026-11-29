@@ -19,9 +19,11 @@ import {
   LOCALES_CONFIG,
 } from '../src/i18n/config.ts';
 import { getOgLocales } from '../src/i18n/hreflang.ts';
+import { getPublishedArticleById } from '../src/data/blogArticles.ts';
 
 const DIST_DIR = path.join(process.cwd(), 'dist');
-const MAX_IMAGE_BYTES = 300 * 1024; // 300 KB max
+const MAX_IMAGE_BYTES = 300 * 1024; // 300 KB max for standard OG images
+const MAX_BLOG_PHOTO_BYTES = 400 * 1024; // 400 KB max for blog featured photos
 
 function fail(msg) {
   console.error(`✗ [OG Audit Failed] ${msg}`);
@@ -98,6 +100,37 @@ function readImageDimensions(buf) {
       const segLen = buf.readUInt16BE(offset + 2);
       if (segLen < 2) break;
       offset += 2 + segLen;
+    }
+  }
+
+  // WebP signature: RIFF....WEBP (VP8X / VP8L / VP8 )
+  if (
+    buf.length >= 30 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    const chunk = buf.toString('ascii', 12, 16);
+    if (chunk === 'VP8X' && buf.length >= 30) {
+      const width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+      const height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+      return { format: 'image/webp', width, height };
+    }
+    if (chunk === 'VP8L' && buf.length >= 25 && buf[20] === 0x2f) {
+      const bits = buf.readUInt32LE(21);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return { format: 'image/webp', width, height };
+    }
+    if (
+      chunk === 'VP8 ' &&
+      buf.length >= 30 &&
+      buf[23] === 0x9d &&
+      buf[24] === 0x01 &&
+      buf[25] === 0x2a
+    ) {
+      const width = buf.readUInt16LE(26) & 0x3fff;
+      const height = buf.readUInt16LE(28) & 0x3fff;
+      return { format: 'image/webp', width, height };
     }
   }
 
@@ -242,11 +275,6 @@ function main() {
     if (twCard !== 'summary_large_image') {
       fail(`Route ${route.path}: expected twitter:card="summary_large_image", got "${twCard}"`);
     }
-    if (ogImageWidth !== '1200' || ogImageHeight !== '630') {
-      fail(
-        `Route ${route.path}: expected og:image:width="1200" and og:image:height="630", got ${ogImageWidth}x${ogImageHeight}`
-      );
-    }
 
     // 3. Check absolute https:// URLs and og:url === canonicalUrl
     for (const [urlLabel, u] of [
@@ -268,8 +296,19 @@ function main() {
       fail(`Route ${route.path}: og:image, og:image:secure_url, and twitter:image must match`);
     }
 
-    // 4. Verify platform-specific OG image assignment and physical file in dist/
-    const expectedOgRelPath = isPlatformPageKey(route.pageKey)
+    // 4. Verify platform-specific OG image or blog featuredPhoto assignment and physical file in dist/
+    const blogArticleObj =
+      route.pageKey === 'blog_article' && route.blogArticleId
+        ? getPublishedArticleById(route.blogArticleId)
+        : null;
+    const articleFeaturedPhoto =
+      blogArticleObj?.featuredPhoto && blogArticleObj.featuredPhoto.src
+        ? blogArticleObj.featuredPhoto
+        : null;
+
+    const expectedOgRelPath = articleFeaturedPhoto
+      ? articleFeaturedPhoto.src
+      : isPlatformPageKey(route.pageKey)
       ? OG_IMAGES[route.pageKey]
       : OG_IMAGES.default;
     const expectedOgAbsUrl = `${SITE_URL}${expectedOgRelPath}`;
@@ -279,29 +318,46 @@ function main() {
       );
     }
 
+    const expectedWidth = articleFeaturedPhoto?.width || 1200;
+    const expectedHeight = articleFeaturedPhoto?.height || 630;
+    if (
+      ogImageWidth !== String(expectedWidth) ||
+      ogImageHeight !== String(expectedHeight)
+    ) {
+      fail(
+        `Route ${route.path}: expected og:image:width="${expectedWidth}" and og:image:height="${expectedHeight}", got ${ogImageWidth}x${ogImageHeight}`
+      );
+    }
+
     const imageRelPath = ogImage.replace(SITE_URL, '').replace(/^\/+/, '');
-    const imageDiskPath = path.join(DIST_DIR, imageRelPath);
-    if (!fs.existsSync(imageDiskPath)) {
-      fail(`Route ${route.path}: OG image file missing in dist/: ${imageDiskPath}`);
-    }
-    const imgBuf = fs.readFileSync(imageDiskPath);
-    if (imgBuf.length > MAX_IMAGE_BYTES) {
-      fail(
-        `Route ${route.path}: OG image ${imageRelPath} is ${(imgBuf.length / 1024).toFixed(1)} KB (exceeds 300 KB limit)`
-      );
-    }
-    const dims = readImageDimensions(imgBuf);
-    if (!dims || dims.width !== 1200 || dims.height !== 630) {
-      fail(
-        `Route ${route.path}: OG image ${imageRelPath} dimensions are ${
-          dims ? `${dims.width}x${dims.height}` : 'invalid'
-        }, expected 1200x630`
-      );
-    }
-    if (dims.format !== ogImageType) {
-      fail(
-        `Route ${route.path}: og:image:type is "${ogImageType}", but file format is "${dims.format}"`
-      );
+    let imgBuf = null;
+    if (!imageRelPath.startsWith('media/blog/')) {
+      const imageDiskPath = path.join(DIST_DIR, imageRelPath);
+      if (!fs.existsSync(imageDiskPath)) {
+        fail(`Route ${route.path}: OG image file missing in dist/: ${imageDiskPath}`);
+      }
+      imgBuf = fs.readFileSync(imageDiskPath);
+      const maxAllowedBytes = articleFeaturedPhoto
+        ? MAX_BLOG_PHOTO_BYTES
+        : MAX_IMAGE_BYTES;
+      if (imgBuf.length > maxAllowedBytes) {
+        fail(
+          `Route ${route.path}: OG image ${imageRelPath} is ${(imgBuf.length / 1024).toFixed(1)} KB (exceeds ${Math.round(maxAllowedBytes / 1024)} KB limit)`
+        );
+      }
+      const dims = readImageDimensions(imgBuf);
+      if (!dims || dims.width !== expectedWidth || dims.height !== expectedHeight) {
+        fail(
+          `Route ${route.path}: OG image ${imageRelPath} dimensions are ${
+            dims ? `${dims.width}x${dims.height}` : 'invalid'
+          }, expected ${expectedWidth}x${expectedHeight}`
+        );
+      }
+      if (dims.format !== ogImageType) {
+        fail(
+          `Route ${route.path}: og:image:type is "${ogImageType}", but file format is "${dims.format}"`
+        );
+      }
     }
 
     // 5. Check title (<= 60 chars) and description (90..150 chars) lengths
@@ -374,7 +430,9 @@ function main() {
       lang: route.locale,
       title: `${ogTitle} (${ogTitleLen}c)`,
       descLen: `${ogDescLen}c`,
-      image: `${path.basename(imageDiskPath)} (${(imgBuf.length / 1024).toFixed(1)}KB)`,
+      image: imgBuf
+        ? `${path.basename(imageRelPath)} (${(imgBuf.length / 1024).toFixed(1)}KB)`
+        : `${path.basename(imageRelPath)} (D1 media)`,
     });
   }
 

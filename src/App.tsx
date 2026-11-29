@@ -54,7 +54,10 @@ import {
   getPublishedArticleBySlug,
   getPublishedArticleTranslations,
   isBlogHubLocale,
+  setDynamicBlogData,
+  subscribeDynamicBlogUpdates,
   type BlogLocale,
+  type DynamicBlogOverlayPayload,
 } from './data/blogArticles.ts';
 import {
   getLocaleBundleSync,
@@ -70,6 +73,16 @@ import {
 } from './utils/i18nRouting.ts';
 
 const LazyAdminApp = React.lazy(() => import('./pages/admin/AdminApp.tsx'));
+
+// Hydrate server-injected D1 blog overlay synchronously before first render
+if (typeof window !== 'undefined') {
+  const winOverlay = (
+    window as Window & { __VIDNEX_BLOG_D1__?: DynamicBlogOverlayPayload }
+  ).__VIDNEX_BLOG_D1__;
+  if (winOverlay && typeof winOverlay === 'object') {
+    setDynamicBlogData(winOverlay);
+  }
+}
 
 interface AppProps {
   initialPath?: string;
@@ -195,6 +208,49 @@ export function App({ initialPath }: AppProps = {}) {
       setPublicConfig({ ...cfg });
     });
   }, [isAdmin]);
+
+  // Keep public blog views & SEO head tags synced with live D1 blog changes on SPA navigation
+  useEffect(() => {
+    if (isAdmin || initialPath || typeof window === 'undefined') return;
+    const unsubscribe = subscribeDynamicBlogUpdates(() => {
+      setLocaleRevision((r) => r + 1);
+    });
+    return unsubscribe;
+  }, [isAdmin, initialPath]);
+
+  useEffect(() => {
+    if (
+      isAdmin ||
+      initialPath ||
+      typeof window === 'undefined' ||
+      (pageKey !== 'blog' && pageKey !== 'blog_article')
+    ) {
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/blog', { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !data.ok) return;
+        setDynamicBlogData({
+          articles: Array.isArray(data.articles) ? data.articles : [],
+          suppressedArticleIds: Array.isArray(data.suppressedArticleIds)
+            ? data.suppressedArticleIds
+            : [],
+          suppressedTranslations:
+            data.suppressedTranslations &&
+            typeof data.suppressedTranslations === 'object'
+              ? data.suppressedTranslations
+              : {},
+        });
+      })
+      .catch(() => {
+        // Keep static / SSR blog catalogue if API is unavailable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, initialPath, pageKey, blogSlug]);
 
   // Vérifie une seule fois au chargement si un cookie signé Turnstile (45 min) est déjà actif
   useEffect(() => {

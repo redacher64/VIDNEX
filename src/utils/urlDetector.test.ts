@@ -3919,7 +3919,7 @@ describe('VIDNEX URL Detection & Security Suite', () => {
     const publishJson: any = await publishRes.json();
     assert.equal(publishJson.status, 'published');
 
-    // Changement de slug d'un article publié (astuces-telechargement-video-hd -> guide-telechargement-hd-pro)
+    // Changement de slug d'un article publié : désormais verrouillé après publication (400 SLUG_LOCKED_AFTER_PUBLISH)
     const slugChange1Res = await worker.fetch(
       new Request('https://vidnex.space/api/admin/blog', {
         method: 'POST',
@@ -3939,10 +3939,12 @@ describe('VIDNEX URL Detection & Security Suite', () => {
       }),
       env
     );
-    assert.equal(slugChange1Res.status, 200);
+    assert.equal(slugChange1Res.status, 400);
+    const slugChange1Json: any = await slugChange1Res.json();
+    assert.equal(slugChange1Json.errorCode, 'SLUG_LOCKED_AFTER_PUBLISH');
 
-    // Deuxième changement de slug (guide-telechargement-hd-pro -> guide-video-hd-final) : vérifie la mise à jour de chaîne A -> C et B -> C
-    const slugChange2Res = await worker.fetch(
+    // Mise à jour autorisée sur un article publié quand le slug reste inchangé
+    const validPublishedEditRes = await worker.fetch(
       new Request('https://vidnex.space/api/admin/blog', {
         method: 'POST',
         headers: makeHeaders(ownerToken),
@@ -3953,7 +3955,7 @@ describe('VIDNEX URL Detection & Security Suite', () => {
           translations: {
             fr: {
               ...validTranslationPayload,
-              slug: 'guide-video-hd-final',
+              title: 'Astuces téléchargement vidéo HD (mis à jour)',
               status: 'published',
             },
           },
@@ -3961,34 +3963,7 @@ describe('VIDNEX URL Detection & Security Suite', () => {
       }),
       env
     );
-    assert.equal(slugChange2Res.status, 200);
-
-    const afterRedirectRes = await worker.fetch(
-      new Request(
-        'https://vidnex.space/api/admin/blog?id=article-redacteur-test',
-        {
-          method: 'GET',
-          headers: { Cookie: `${ADMIN_COOKIE_NAME}=${ownerToken}` },
-        }
-      ),
-      env
-    );
-    const afterRedirectJson: any = await afterRedirectRes.json();
-    const redirects: Array<{ oldSlug: string; newSlug: string; statusCode: number }> =
-      afterRedirectJson.redirects;
-    assert.equal(redirects.length, 2);
-    const redir1 = redirects.find(
-      (r) => r.oldSlug === 'astuces-telechargement-video-hd'
-    );
-    const redir2 = redirects.find(
-      (r) => r.oldSlug === 'guide-telechargement-hd-pro'
-    );
-    assert.ok(redir1);
-    assert.equal(redir1.newSlug, 'guide-video-hd-final');
-    assert.equal(redir1.statusCode, 301);
-    assert.ok(redir2);
-    assert.equal(redir2.newSlug, 'guide-video-hd-final');
-    assert.equal(redir2.statusCode, 301);
+    assert.equal(validPublishedEditRes.status, 200);
 
     // 4h. Mise à la corbeille / restauration 30 j (blog.delete requis)
     const writerTrashRes = await worker.fetch(
@@ -4090,7 +4065,6 @@ describe('VIDNEX URL Detection & Security Suite', () => {
     assert.ok(loggedActions.has('blog.submit_review'));
     assert.ok(loggedActions.has('blog.restore_revision'));
     assert.ok(loggedActions.has('blog.publish'));
-    assert.ok(loggedActions.has('blog.redirect_301'));
     assert.ok(loggedActions.has('blog.trash'));
     assert.ok(loggedActions.has('blog.restore'));
     assert.ok(loggedActions.has('blog.import_existing'));

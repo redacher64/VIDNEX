@@ -79,10 +79,27 @@ export interface BlogTocItem {
   heading: string;
 }
 
+export interface BlogSectionImage {
+  src: string;
+  width: number;
+  height: number;
+  alt: string;
+  caption?: string;
+}
+
+export interface BlogFeaturedPhoto {
+  src: string;
+  width: number;
+  height: number;
+  alt: Partial<Record<BlogLocale, string>>;
+  caption?: Partial<Record<BlogLocale, string>>;
+}
+
 export interface BlogContentSection {
   id: string;
   heading: string;
   paragraphs: string[];
+  image?: BlogSectionImage;
   bullets?: string[];
   orderedSteps?: string[];
   table?: {
@@ -176,7 +193,7 @@ export interface BlogArticleTranslation {
 
 export interface BlogArticle {
   id: string;
-  status: 'published' | 'draft';
+  status: 'published' | 'draft' | 'trashed';
   featured?: boolean;
   category: BlogCategoryKey;
   primaryPlatform?: PlatformPageKey;
@@ -184,6 +201,7 @@ export interface BlogArticle {
   secondaryToolRoute?: string;
   author: BlogAuthor;
   featuredImage: BlogFeaturedIllustration;
+  featuredPhoto?: BlogFeaturedPhoto;
   publishedAt: string;
   updatedAt: string;
   relatedArticleIds: string[];
@@ -5175,16 +5193,164 @@ export interface ResolvedBlogArticle {
   canonicalPath: string;
 }
 
+export interface DynamicBlogOverlayPayload {
+  articles: BlogArticle[];
+  suppressedArticleIds?: string[];
+  suppressedTranslations?: Record<string, BlogLocale[]>;
+}
+
+let dynamicBlogOverlay: DynamicBlogOverlayPayload | null = null;
+let dynamicBlogVersion = 0;
+const dynamicBlogListeners = new Set<() => void>();
+
+export function setDynamicBlogData(
+  payload: DynamicBlogOverlayPayload | null
+): void {
+  dynamicBlogOverlay = payload;
+  dynamicBlogVersion++;
+  for (const listener of dynamicBlogListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function getDynamicBlogData(): DynamicBlogOverlayPayload | null {
+  return dynamicBlogOverlay;
+}
+
+export function getDynamicBlogVersion(): number {
+  return dynamicBlogVersion;
+}
+
+export function clearDynamicBlogData(): void {
+  setDynamicBlogData(null);
+}
+
+export function subscribeDynamicBlogUpdates(listener: () => void): () => void {
+  dynamicBlogListeners.add(listener);
+  return () => {
+    dynamicBlogListeners.delete(listener);
+  };
+}
+
+/**
+ * Merges static `BLOG_ARTICLES` with live D1 overrides.
+ * - D1 published articles/translations take precedence over static ones of the same ID.
+ * - D1 trashed/draft articles in `suppressedArticleIds` hide the static article publicly.
+ * - D1 non-published translations in `suppressedTranslations` hide that static locale translation.
+ * - New published D1 articles are appended/exposed alongside static articles.
+ */
+export function mergeStaticAndD1BlogArticles(
+  staticArticles: readonly BlogArticle[],
+  overlay: DynamicBlogOverlayPayload | null
+): BlogArticle[] {
+  if (
+    !overlay ||
+    ((!overlay.articles || overlay.articles.length === 0) &&
+      (!overlay.suppressedArticleIds ||
+        overlay.suppressedArticleIds.length === 0) &&
+      (!overlay.suppressedTranslations ||
+        Object.keys(overlay.suppressedTranslations).length === 0))
+  ) {
+    return [...staticArticles];
+  }
+
+  const suppressedIds = new Set(overlay.suppressedArticleIds || []);
+  const suppressedTrMap = overlay.suppressedTranslations || {};
+  const d1ById = new Map<string, BlogArticle>();
+  for (const art of overlay.articles || []) {
+    if (art && art.id) {
+      d1ById.set(art.id, art);
+    }
+  }
+
+  const merged: BlogArticle[] = [];
+  const handledIds = new Set<string>();
+
+  for (const staticArt of staticArticles) {
+    handledIds.add(staticArt.id);
+    if (suppressedIds.has(staticArt.id)) {
+      continue;
+    }
+
+    const d1Art = d1ById.get(staticArt.id);
+    const suppressedLocs = new Set<BlogLocale>(
+      suppressedTrMap[staticArt.id] || []
+    );
+
+    if (!d1Art && suppressedLocs.size === 0) {
+      merged.push(staticArt);
+      continue;
+    }
+
+    if (d1Art && d1Art.status !== 'published') {
+      continue;
+    }
+
+    const combinedTranslations: Partial<
+      Record<BlogLocale, BlogArticleTranslation>
+    > = {};
+    for (const loc of BLOG_HUB_LOCALES) {
+      if (suppressedLocs.has(loc)) continue;
+      const d1Tr = d1Art?.translations?.[loc];
+      if (d1Tr) {
+        if (d1Tr.translationStatus === 'published') {
+          combinedTranslations[loc] = d1Tr;
+        }
+        continue;
+      }
+      const staticTr = staticArt.translations[loc];
+      if (staticTr) {
+        combinedTranslations[loc] = staticTr;
+      }
+    }
+
+    merged.push({
+      ...staticArt,
+      ...(d1Art || {}),
+      author: d1Art?.author?.name ? d1Art.author : staticArt.author,
+      featuredImage:
+        d1Art?.featuredImage?.diagramType
+          ? d1Art.featuredImage
+          : staticArt.featuredImage,
+      featuredPhoto:
+        d1Art && 'featuredPhoto' in d1Art
+          ? d1Art.featuredPhoto
+          : staticArt.featuredPhoto,
+      relatedArticleIds:
+        d1Art?.relatedArticleIds && d1Art.relatedArticleIds.length > 0
+          ? d1Art.relatedArticleIds
+          : staticArt.relatedArticleIds,
+      translations: combinedTranslations,
+    });
+  }
+
+  for (const d1Art of overlay.articles || []) {
+    if (!d1Art || !d1Art.id || handledIds.has(d1Art.id)) continue;
+    if (suppressedIds.has(d1Art.id) || d1Art.status !== 'published') continue;
+    merged.push(d1Art);
+  }
+
+  return merged;
+}
+
+export function getEffectiveBlogArticles(): BlogArticle[] {
+  return mergeStaticAndD1BlogArticles(BLOG_ARTICLES, dynamicBlogOverlay);
+}
+
 /**
  * Returns all published articles that have a published translation in `locale`.
- * Draft articles and draft translations are strictly excluded.
+ * Draft and trashed articles/translations are strictly excluded.
  */
 export function getPublishedArticlesForLocale(
   locale: BlogLocale
 ): ResolvedBlogArticle[] {
   const results: ResolvedBlogArticle[] = [];
 
-  for (const article of BLOG_ARTICLES) {
+  for (const article of getEffectiveBlogArticles()) {
     if (article.status !== 'published') continue;
     const tr = article.translations[locale];
     if (!tr || tr.translationStatus !== 'published') continue;
@@ -5201,7 +5367,7 @@ export function getPublishedArticlesForLocale(
 
 /**
  * Looks up a published article by its localized slug in a specific blog locale.
- * Returns null if the article is a draft, the translation is a draft, or the slug does not match.
+ * Returns null if the article is a draft/trashed, the translation is a draft, or the slug does not match.
  */
 export function getPublishedArticleBySlug(
   locale: BlogLocale,
@@ -5212,7 +5378,7 @@ export function getPublishedArticleBySlug(
     .replace(/^\/+|\/+$/g, '');
   if (!cleanSlug) return null;
 
-  for (const article of BLOG_ARTICLES) {
+  for (const article of getEffectiveBlogArticles()) {
     if (article.status !== 'published') continue;
     const tr = article.translations[locale];
     if (!tr || tr.translationStatus !== 'published') continue;
@@ -5232,7 +5398,7 @@ export function getPublishedArticleBySlug(
  * Looks up a published article by its canonical ID across all published translations.
  */
 export function getPublishedArticleById(articleId: string): BlogArticle | null {
-  for (const article of BLOG_ARTICLES) {
+  for (const article of getEffectiveBlogArticles()) {
     if (article.status === 'published' && article.id === articleId) {
       return article;
     }

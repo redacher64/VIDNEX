@@ -746,6 +746,9 @@ export function resolveAdminRoutePermission(
     }
     return { perm: BLOG_PERMISSIONS };
   }
+  if (pathname === '/api/admin/blog/upload' && m === 'POST') {
+    return { perm: ['blog.write', 'blog.edit_all'] };
+  }
   // Toutes les autres routes (/api/admin/health POST, /api/admin/settings, /api/admin/blocklist,
   // /api/admin/users, ou toute route sans droit déclaré) sont réservées au propriétaire.
   return { perm: 'owner' };
@@ -844,6 +847,21 @@ export function verifyCsrfAndJson(request: Request): {
   }
 
   return { ok: true };
+}
+
+/**
+ * Vérifie que l'en-tête `Origin` correspond à l'hôte de la requête (CSRF pour requêtes multipart/form-data).
+ */
+export function isValidCsrfOrigin(request: Request): boolean {
+  const originHeader = request.headers.get('Origin');
+  if (!originHeader) return false;
+  try {
+    const reqUrl = new URL(request.url);
+    const originUrl = new URL(originHeader);
+    return originUrl.host === reqUrl.host;
+  } catch {
+    return false;
+  }
 }
 
 export interface BruteForceStatus {

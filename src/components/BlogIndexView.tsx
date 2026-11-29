@@ -7,8 +7,10 @@ import {
   type BlogLocale,
   getBlogHomePath,
   getBlogUiLabels,
+  getDynamicBlogVersion,
   getPublishedArticlesForLocale,
   isBlogHubLocale,
+  subscribeDynamicBlogUpdates,
 } from '../data/blogArticles.ts';
 import {
   getLocalizedPagePath,
@@ -50,10 +52,19 @@ export const BlogIndexView: React.FC<BlogIndexViewProps> = ({
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT);
+  const [overlayVersion, setOverlayVersion] = useState(() =>
+    getDynamicBlogVersion()
+  );
+
+  useEffect(() => {
+    return subscribeDynamicBlogUpdates(() => {
+      setOverlayVersion(getDynamicBlogVersion());
+    });
+  }, []);
 
   const allArticles = useMemo(
     () => getPublishedArticlesForLocale(blogLocale),
-    [blogLocale]
+    [blogLocale, overlayVersion]
   );
 
   const activeCategoryKeys = useMemo(
@@ -365,11 +376,30 @@ export const BlogIndexView: React.FC<BlogIndexViewProps> = ({
                 aria-label={featuredEntry.translation.title}
                 className="w-full block focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500 rounded-xl"
               >
-                <BlogDiagramIllustration
-                  illustration={featuredEntry.article.featuredImage}
-                  locale={blogLocale}
-                  compact
-                />
+                {featuredEntry.article.featuredPhoto &&
+                featuredEntry.article.featuredPhoto.src ? (
+                  <div className="w-full overflow-hidden rounded-xl bg-orange-50/60 dark:bg-[#18110c] border border-orange-200/80 dark:border-orange-900/60">
+                    <img
+                      src={featuredEntry.article.featuredPhoto.src}
+                      width={featuredEntry.article.featuredPhoto.width || 1200}
+                      height={featuredEntry.article.featuredPhoto.height || 630}
+                      alt={
+                        featuredEntry.article.featuredPhoto.alt?.[blogLocale] ||
+                        featuredEntry.article.featuredPhoto.alt?.en ||
+                        featuredEntry.translation.title
+                      }
+                      decoding="async"
+                      fetchPriority="high"
+                      className="w-full h-auto block object-cover aspect-[1200/630]"
+                    />
+                  </div>
+                ) : (
+                  <BlogDiagramIllustration
+                    illustration={featuredEntry.article.featuredImage}
+                    locale={blogLocale}
+                    compact
+                  />
+                )}
               </a>
             </div>
           </article>
@@ -419,11 +449,30 @@ export const BlogIndexView: React.FC<BlogIndexViewProps> = ({
                       aria-label={item.translation.title}
                       className="block"
                     >
-                      <BlogDiagramIllustration
-                        illustration={item.article.featuredImage}
-                        locale={blogLocale}
-                        compact
-                      />
+                      {item.article.featuredPhoto &&
+                      item.article.featuredPhoto.src ? (
+                        <div className="w-full overflow-hidden rounded-xl bg-orange-50/60 dark:bg-[#18110c] border border-orange-200/80 dark:border-orange-900/60">
+                          <img
+                            src={item.article.featuredPhoto.src}
+                            width={item.article.featuredPhoto.width || 1200}
+                            height={item.article.featuredPhoto.height || 630}
+                            alt={
+                              item.article.featuredPhoto.alt?.[blogLocale] ||
+                              item.article.featuredPhoto.alt?.en ||
+                              item.translation.title
+                            }
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-auto block object-cover aspect-[1200/630]"
+                          />
+                        </div>
+                      ) : (
+                        <BlogDiagramIllustration
+                          illustration={item.article.featuredImage}
+                          locale={blogLocale}
+                          compact
+                        />
+                      )}
                     </a>
 
                     {/* Unboxed typographic metadata */}

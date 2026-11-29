@@ -1,6 +1,7 @@
 User-agent: *
 Allow: /
 Allow: /og/
+Allow: /media/blog/
 Allow: /llms.txt
 Disallow: /admin
 Disallow: /api/

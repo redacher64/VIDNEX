@@ -1,13 +1,18 @@
 import {
   BLOG_ARTICLES,
+  type BlogArticle,
   type BlogCategoryId,
   type BlogContentSection,
   type BlogFaqItem,
+  type BlogFeaturedIllustration,
+  type BlogFeaturedPhoto,
   type BlogInternalLink,
+  type BlogLocale,
   type BlogTocItem,
 } from '../../../src/data/blogArticles.ts';
-import type { Locale } from '../../../src/i18n/config.ts';
+import type { Locale, PlatformPageKey } from '../../../src/i18n/config.ts';
 import {
+  isValidSameOriginBlogImageSrc,
   parseRestrictedBlogMarkdown,
   sectionsToRestrictedMarkdown,
   validateBlogTranslationInput,
@@ -29,6 +34,7 @@ import {
 } from '../../_lib/db.ts';
 
 export interface BlogSourceLink {
+  title: string;
   label: string;
   url: string;
   publisher?: string;
@@ -53,6 +59,7 @@ const VALID_CATEGORIES = new Set<BlogCategoryId>([
   'instagram-guides',
   'facebook-guides',
   'x-twitter-guides',
+  'linkedin-guides',
   'video-audio',
   'troubleshooting',
   'privacy-safety',
@@ -75,6 +82,11 @@ export interface D1BlogArticleRow {
   published_at: string | null;
   created_at: number;
   updated_at: number;
+  featured_photo?: string | null;
+  featured_image_json?: string | null;
+  primary_platform?: string | null;
+  featured?: number | null;
+  related_article_ids?: string | null;
 }
 
 export interface D1BlogTranslationRow {
@@ -172,11 +184,335 @@ function canEditArticle(
   return false;
 }
 
+function sanitizeFeaturedPhoto(
+  raw: unknown
+): BlogFeaturedPhoto | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const src = typeof obj.src === 'string' ? obj.src.trim() : '';
+  if (!src) return null;
+  const width = Number(obj.width) || 1200;
+  const height = Number(obj.height) || 630;
+  const alt: Partial<Record<BlogLocale, string>> = {};
+  if (obj.alt && typeof obj.alt === 'object') {
+    for (const [k, v] of Object.entries(obj.alt as Record<string, unknown>)) {
+      const clean = typeof v === 'string' ? v.trim() : '';
+      if (clean) alt[k as BlogLocale] = clean;
+    }
+  }
+  const caption: Partial<Record<BlogLocale, string>> = {};
+  if (obj.caption && typeof obj.caption === 'object') {
+    for (const [k, v] of Object.entries(
+      obj.caption as Record<string, unknown>
+    )) {
+      const clean = typeof v === 'string' ? v.trim() : '';
+      if (clean) caption[k as BlogLocale] = clean;
+    }
+  }
+  return {
+    src,
+    width,
+    height,
+    alt,
+    ...(Object.keys(caption).length > 0 ? { caption } : {}),
+  };
+}
+
+function hydrateArticleMeta(row: D1BlogArticleRow) {
+  return {
+    id: String(row.id),
+    category: String(row.category),
+    toolRoute: row.tool_route,
+    secondaryToolRoute: row.secondary_tool_route,
+    primaryPlatform: row.primary_platform || null,
+    featured: Boolean(row.featured),
+    relatedArticleIds: safeJsonParse<string[]>(row.related_article_ids, []),
+    featuredPhoto: safeJsonParse<BlogFeaturedPhoto | null>(
+      row.featured_photo,
+      null
+    ),
+    featuredImage: safeJsonParse<BlogFeaturedIllustration | null>(
+      row.featured_image_json,
+      null
+    ),
+    status: row.status,
+    previousStatus: row.previous_status,
+    trashedAt: row.trashed_at,
+    createdBy: String(row.created_by),
+    updatedBy: String(row.updated_by),
+    publishedAt: row.published_at,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+async function invalidateBlogEdgeCache(
+  requestUrl: string,
+  localesAndSlugs: Array<{ locale: string; slug?: string }> = []
+): Promise<void> {
+  try {
+    const cacheStorage = (globalThis as unknown as { caches?: { default?: Cache } })
+      .caches;
+    const edgeCache = cacheStorage?.default;
+    if (!edgeCache || typeof edgeCache.delete !== 'function') return;
+    const origin = new URL(requestUrl).origin;
+    const urls = new Set<string>([
+      `${origin}/api/blog`,
+      `${origin}/sitemap.xml`,
+      `${origin}/sitemap-index.xml`,
+      `${origin}/llms.txt`,
+    ]);
+    for (const item of localesAndSlugs) {
+      const loc = item.locale.toLowerCase();
+      urls.add(`${origin}/sitemap-${loc}.xml`);
+      urls.add(loc === 'en' ? `${origin}/blog` : `${origin}/${loc}/blog`);
+      if (item.slug) {
+        urls.add(
+          loc === 'en'
+            ? `${origin}/blog/${item.slug}`
+            : `${origin}/${loc}/blog/${item.slug}`
+        );
+      }
+    }
+    await Promise.all(
+      Array.from(urls).map((u) => edgeCache.delete(new Request(u)).catch(() => false))
+    );
+  } catch {
+    // Non-blocking in Node/test environments
+  }
+}
+
+async function importSingleStaticArticleToD1(
+  db: D1Database,
+  staticArticle: BlogArticle,
+  actor: string,
+  nowMs: number
+): Promise<{
+  articleRow: D1BlogArticleRow;
+  importedArticle: boolean;
+  importedTranslations: number;
+  skippedTranslations: number;
+}> {
+  let existingArt = await db
+    .prepare(`SELECT * FROM blog_articles WHERE id = ?`)
+    .bind(staticArticle.id)
+    .first<D1BlogArticleRow>();
+  let importedArticle = false;
+
+  if (!existingArt) {
+    const publishedAt = staticArticle.publishedAt || new Date(nowMs).toISOString().slice(0, 10);
+    await db
+      .prepare(
+        `INSERT INTO blog_articles (
+          id, category, tool_route, secondary_tool_route, status,
+          previous_status, trashed_at, created_by, updated_by,
+          published_at, created_at, updated_at,
+          featured_photo, featured_image_json, primary_platform, featured, related_article_ids
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        staticArticle.id,
+        staticArticle.category,
+        staticArticle.primaryToolRoute ?? null,
+        staticArticle.secondaryToolRoute ?? null,
+        staticArticle.status === 'published' ? 'published' : 'draft',
+        staticArticle.status === 'published' ? 'published' : 'draft',
+        actor,
+        actor,
+        publishedAt,
+        nowMs,
+        nowMs,
+        staticArticle.featuredPhoto ? JSON.stringify(staticArticle.featuredPhoto) : null,
+        staticArticle.featuredImage ? JSON.stringify(staticArticle.featuredImage) : null,
+        staticArticle.primaryPlatform ?? null,
+        staticArticle.featured ? 1 : 0,
+        JSON.stringify(staticArticle.relatedArticleIds || [])
+      )
+      .run();
+    importedArticle = true;
+    existingArt = {
+      id: staticArticle.id,
+      category: staticArticle.category,
+      tool_route: staticArticle.primaryToolRoute ?? null,
+      secondary_tool_route: staticArticle.secondaryToolRoute ?? null,
+      status: staticArticle.status === 'published' ? 'published' : 'draft',
+      previous_status: staticArticle.status === 'published' ? 'published' : 'draft',
+      trashed_at: null,
+      created_by: actor,
+      updated_by: actor,
+      published_at: publishedAt,
+      created_at: nowMs,
+      updated_at: nowMs,
+      featured_photo: staticArticle.featuredPhoto ? JSON.stringify(staticArticle.featuredPhoto) : null,
+      featured_image_json: staticArticle.featuredImage ? JSON.stringify(staticArticle.featuredImage) : null,
+      primary_platform: staticArticle.primaryPlatform ?? null,
+      featured: staticArticle.featured ? 1 : 0,
+      related_article_ids: JSON.stringify(staticArticle.relatedArticleIds || []),
+    };
+  }
+
+  let importedTranslations = 0;
+  let skippedTranslations = 0;
+
+  for (const [locale, tr] of Object.entries(staticArticle.translations)) {
+    if (!tr) continue;
+    const existingTr = await db
+      .prepare(
+        `SELECT * FROM blog_translations WHERE article_id = ? AND locale = ?`
+      )
+      .bind(staticArticle.id, locale)
+      .first<D1BlogTranslationRow>();
+
+    const existingSlug = await db
+      .prepare(
+        `SELECT * FROM blog_translations WHERE locale = ? AND slug = ?`
+      )
+      .bind(locale, tr.localizedSlug)
+      .first<D1BlogTranslationRow>();
+
+    if (existingTr || existingSlug) {
+      skippedTranslations++;
+      continue;
+    }
+
+    const bodyMarkdown = sectionsToRestrictedMarkdown(tr.content);
+    const parsedMd = parseRestrictedBlogMarkdown(bodyMarkdown);
+    const hasErrors =
+      parsedMd.hasH1 ||
+      parsedMd.hasRawHtml ||
+      parsedMd.insecureExternalLinks.length > 0 ||
+      parsedMd.invalidImages.length > 0;
+    const sections =
+      !hasErrors && parsedMd.content.length > 0 ? parsedMd.content : tr.content;
+    const toc =
+      !hasErrors && parsedMd.tableOfContents.length > 0
+        ? parsedMd.tableOfContents
+        : tr.tableOfContents;
+    const sanitizedSources = (tr.sources || []).map((s) => ({
+      title: s.title,
+      label: s.title,
+      url: s.url,
+      publisher: s.publisher,
+      rel: 'noopener noreferrer',
+      target: '_blank',
+    }));
+    const trStatus: BlogStatus =
+      tr.translationStatus === 'published' ? 'published' : 'draft';
+
+    await db
+      .prepare(
+        `INSERT INTO blog_translations (
+          article_id, locale, slug, title, excerpt, meta_title, meta_description,
+          primary_keyword, secondary_keywords, search_intent, reading_time_minutes,
+          quick_answer, key_takeaways, introduction, table_of_contents, content_sections,
+          faq, cta_title, cta_description, cta_button_label, internal_links, sources,
+          body_markdown, status, updated_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        staticArticle.id,
+        locale,
+        tr.localizedSlug,
+        tr.title,
+        tr.excerpt,
+        tr.metaTitle,
+        tr.metaDescription,
+        tr.primaryKeyword,
+        JSON.stringify(tr.secondaryKeywords || []),
+        tr.searchIntent,
+        tr.readingTimeMinutes,
+        tr.quickAnswer ?? null,
+        JSON.stringify(tr.keyTakeaways || []),
+        JSON.stringify(tr.introduction || []),
+        JSON.stringify(toc),
+        JSON.stringify(sections),
+        JSON.stringify(tr.faq || []),
+        tr.ctaTitle ?? null,
+        tr.ctaDescription ?? null,
+        tr.ctaButtonLabel ?? null,
+        JSON.stringify(tr.internalLinks || []),
+        JSON.stringify(sanitizedSources),
+        bodyMarkdown,
+        trStatus,
+        actor,
+        nowMs,
+        nowMs
+      )
+      .run();
+
+    await recordTranslationRevision(
+      db,
+      {
+        articleId: staticArticle.id,
+        locale,
+        slug: tr.localizedSlug,
+        title: tr.title,
+        metaTitle: tr.metaTitle,
+        metaDescription: tr.metaDescription,
+        bodyMarkdown,
+        snapshot: {
+          slug: tr.localizedSlug,
+          title: tr.title,
+          excerpt: tr.excerpt,
+          metaTitle: tr.metaTitle,
+          metaDescription: tr.metaDescription,
+          primaryKeyword: tr.primaryKeyword,
+          secondaryKeywords: tr.secondaryKeywords || [],
+          searchIntent: tr.searchIntent,
+          readingTimeMinutes: tr.readingTimeMinutes,
+          quickAnswer: tr.quickAnswer ?? null,
+          keyTakeaways: tr.keyTakeaways || [],
+          introduction: tr.introduction || [],
+          tableOfContents: toc,
+          sections,
+          faq: tr.faq || [],
+          ctaTitle: tr.ctaTitle ?? null,
+          ctaDescription: tr.ctaDescription ?? null,
+          ctaButtonLabel: tr.ctaButtonLabel ?? null,
+          internalLinks: tr.internalLinks || [],
+          sources: sanitizedSources,
+          bodyMarkdown,
+          status: trStatus,
+        },
+        status: trStatus,
+        editedBy: actor,
+      },
+      nowMs
+    );
+
+    importedTranslations++;
+  }
+
+  return {
+    articleRow: existingArt,
+    importedArticle,
+    importedTranslations,
+    skippedTranslations,
+  };
+}
+
 /**
  * Hydrate une ligne `blog_translations` D1 vers la structure `BlogArticleTranslation`
  * attendue par le front (`BlogArticleView`) + métadonnées CMS (`bodyMarkdown`, `status`, dates).
  */
 export function hydrateTranslationRow(row: D1BlogTranslationRow) {
+  const rawSources = safeJsonParse<Array<Record<string, unknown>>>(row.sources, []);
+  const normalizedSources: BlogSourceLink[] = rawSources
+    .map((s): BlogSourceLink | null => {
+      const title = String(s.title || s.label || '').trim();
+      const url = String(s.url || '').trim();
+      if (!title || !url) return null;
+      return {
+        title,
+        label: title,
+        url,
+        ...(s.publisher ? { publisher: String(s.publisher).trim() } : {}),
+        rel: 'noopener noreferrer',
+        target: '_blank',
+      };
+    })
+    .filter((x): x is BlogSourceLink => x !== null);
+
   return {
     id: Number(row.id),
     articleId: String(row.article_id),
@@ -204,7 +540,7 @@ export function hydrateTranslationRow(row: D1BlogTranslationRow) {
       ? String(row.cta_button_label)
       : undefined,
     internalLinks: safeJsonParse<BlogInternalLink[]>(row.internal_links, []),
-    sources: safeJsonParse<BlogSourceLink[]>(row.sources, []),
+    sources: normalizedSources,
     bodyMarkdown: String(row.body_markdown || ''),
     status: (row.status || 'draft') as BlogStatus,
     updatedBy: String(row.updated_by || 'admin'),
@@ -459,14 +795,30 @@ async function validateAndNormalizeTranslation(
         .map((item): BlogInternalLink | null => {
           if (!item || typeof item !== 'object') return null;
           const label = String(item.label || '').trim();
-          const route = String(item.route || '').trim();
-          if (!label || !route) return null;
+          const route = item.route ? String(item.route).trim() : undefined;
+          const targetType =
+            item.targetType === 'home' ||
+            item.targetType === 'platform' ||
+            item.targetType === 'blog_article'
+              ? item.targetType
+              : undefined;
+          const platformKey = item.platformKey
+            ? (String(item.platformKey).trim() as PlatformPageKey)
+            : undefined;
+          const targetArticleId = item.targetArticleId
+            ? String(item.targetArticleId).trim()
+            : undefined;
+          if (!label) return null;
+          if (!route && !targetType) return null;
           return {
             label,
-            route,
-            description: item.description
-              ? String(item.description).trim()
-              : undefined,
+            ...(item.description
+              ? { description: String(item.description).trim() }
+              : {}),
+            ...(targetType ? { targetType } : {}),
+            ...(platformKey ? { platformKey } : {}),
+            ...(targetArticleId ? { targetArticleId } : {}),
+            ...(route ? { route } : {}),
           };
         })
         .filter((x): x is BlogInternalLink => x !== null)
@@ -476,11 +828,12 @@ async function validateAndNormalizeTranslation(
     ? (rawInput.sources as Array<Record<string, unknown>>)
         .map((item) => {
           if (!item || typeof item !== 'object') return null;
-          const label = String(item.label || '').trim();
+          const title = String(item.title || item.label || '').trim();
           const url = String(item.url || '').trim();
-          if (!label || !url) return null;
+          if (!title || !url) return null;
           return {
-            label,
+            title,
+            label: title,
             url,
             publisher: item.publisher
               ? String(item.publisher).trim()
@@ -522,8 +875,13 @@ async function validateAndNormalizeTranslation(
     metaDescription,
     bodyMarkdown,
     faq,
-    sources: sources.map((s) => ({ title: s.label, url: s.url, publisher: s.publisher || '' })),
+    sources: sources.map((s) => ({
+      title: s.title,
+      url: s.url,
+      publisher: s.publisher || '',
+    })),
     internalLinks,
+    featuredPhoto: sanitizeFeaturedPhoto(rawInput.featuredPhoto),
     existingSlugsInLocale,
   });
 
@@ -860,18 +1218,7 @@ export async function onRequestGet(context: {
     return jsonResponse({
       ok: true,
       article: {
-        id: String(article.id),
-        category: String(article.category),
-        toolRoute: article.tool_route,
-        secondaryToolRoute: article.secondary_tool_route,
-        status: article.status,
-        previousStatus: article.previous_status,
-        trashedAt: article.trashed_at,
-        createdBy: String(article.created_by),
-        updatedBy: String(article.updated_by),
-        publishedAt: article.published_at,
-        createdAt: Number(article.created_at),
-        updatedAt: Number(article.updated_at),
+        ...hydrateArticleMeta(article),
         translations,
       },
       revisions,
@@ -900,18 +1247,7 @@ export async function onRequestGet(context: {
   const articles = (articlesRes.results || [])
     .filter((a) => (!statusFilter ? true : a.status === statusFilter))
     .map((a) => ({
-      id: String(a.id),
-      category: String(a.category),
-      toolRoute: a.tool_route,
-      secondaryToolRoute: a.secondary_tool_route,
-      status: a.status,
-      previousStatus: a.previous_status,
-      trashedAt: a.trashed_at,
-      createdBy: String(a.created_by),
-      updatedBy: String(a.updated_by),
-      publishedAt: a.published_at,
-      createdAt: Number(a.created_at),
-      updatedAt: Number(a.updated_at),
+      ...hydrateArticleMeta(a),
       translations: translationsByArticle.get(a.id) || {},
     }));
 
@@ -1002,162 +1338,16 @@ export async function onRequestPost(context: {
     let skippedTranslations = 0;
 
     for (const staticArticle of BLOG_ARTICLES) {
-      const existingArt = await db
-        .prepare(`SELECT * FROM blog_articles WHERE id = ?`)
-        .bind(staticArticle.id)
-        .first<D1BlogArticleRow>();
-
-      if (!existingArt) {
-        await db
-          .prepare(
-            `INSERT INTO blog_articles (
-              id, category, tool_route, secondary_tool_route, status,
-              previous_status, trashed_at, created_by, updated_by,
-              published_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, 'published', 'published', NULL, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            staticArticle.id,
-            staticArticle.category,
-            staticArticle.primaryToolRoute ?? null,
-            staticArticle.secondaryToolRoute ?? null,
-            principal.login,
-            principal.login,
-            staticArticle.publishedAt,
-            nowMs,
-            nowMs
-          )
-          .run();
-        importedArticles++;
-      } else {
-        skippedArticles++;
-      }
-
-      for (const [locale, tr] of Object.entries(staticArticle.translations)) {
-        if (!tr) continue;
-        const existingTr = await db
-          .prepare(
-            `SELECT * FROM blog_translations WHERE article_id = ? AND locale = ?`
-          )
-          .bind(staticArticle.id, locale)
-          .first<D1BlogTranslationRow>();
-
-        const existingSlug = await db
-          .prepare(
-            `SELECT * FROM blog_translations WHERE locale = ? AND slug = ?`
-          )
-          .bind(locale, tr.localizedSlug)
-          .first<D1BlogTranslationRow>();
-
-        if (existingTr || existingSlug) {
-          skippedTranslations++;
-          continue;
-        }
-
-        const bodyMarkdown = sectionsToRestrictedMarkdown(tr.content);
-        const parsedMd = parseRestrictedBlogMarkdown(bodyMarkdown);
-        const hasErrors =
-          parsedMd.hasH1 ||
-          parsedMd.hasRawHtml ||
-          parsedMd.insecureExternalLinks.length > 0;
-        const sections =
-          !hasErrors && parsedMd.content.length > 0
-            ? parsedMd.content
-            : tr.content;
-        const toc =
-          !hasErrors && parsedMd.tableOfContents.length > 0
-            ? parsedMd.tableOfContents
-            : tr.tableOfContents;
-        const sanitizedSources = (tr.sources || []).map((s) => ({
-          label: s.title,
-          url: s.url,
-          publisher: s.publisher,
-          rel: 'noopener noreferrer',
-          target: '_blank',
-        }));
-
-        await db
-          .prepare(
-            `INSERT INTO blog_translations (
-              article_id, locale, slug, title, excerpt, meta_title, meta_description,
-              primary_keyword, secondary_keywords, search_intent, reading_time_minutes,
-              quick_answer, key_takeaways, introduction, table_of_contents, content_sections,
-              faq, cta_title, cta_description, cta_button_label, internal_links, sources,
-              body_markdown, status, updated_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)`
-          )
-          .bind(
-            staticArticle.id,
-            locale,
-            tr.localizedSlug,
-            tr.title,
-            tr.excerpt,
-            tr.metaTitle,
-            tr.metaDescription,
-            tr.primaryKeyword,
-            JSON.stringify(tr.secondaryKeywords || []),
-            tr.searchIntent,
-            tr.readingTimeMinutes,
-            tr.quickAnswer ?? null,
-            JSON.stringify(tr.keyTakeaways || []),
-            JSON.stringify(tr.introduction || []),
-            JSON.stringify(toc),
-            JSON.stringify(sections),
-            JSON.stringify(tr.faq || []),
-            tr.ctaTitle ?? null,
-            tr.ctaDescription ?? null,
-            tr.ctaButtonLabel ?? null,
-            JSON.stringify(tr.internalLinks || []),
-            JSON.stringify(sanitizedSources),
-            bodyMarkdown,
-            principal.login,
-            nowMs,
-            nowMs
-          )
-          .run();
-
-        await recordTranslationRevision(
-          db,
-          {
-            articleId: staticArticle.id,
-            locale,
-            slug: tr.localizedSlug,
-            title: tr.title,
-            metaTitle: tr.metaTitle,
-            metaDescription: tr.metaDescription,
-            bodyMarkdown,
-            snapshot: {
-              slug: tr.localizedSlug,
-              title: tr.title,
-              excerpt: tr.excerpt,
-              metaTitle: tr.metaTitle,
-              metaDescription: tr.metaDescription,
-              primaryKeyword: tr.primaryKeyword,
-              secondaryKeywords: tr.secondaryKeywords || [],
-              searchIntent: tr.searchIntent,
-              readingTimeMinutes: tr.readingTimeMinutes,
-              quickAnswer: tr.quickAnswer ?? null,
-              keyTakeaways: tr.keyTakeaways || [],
-              introduction: tr.introduction || [],
-              tableOfContents: toc,
-              sections,
-              faq: tr.faq || [],
-              ctaTitle: tr.ctaTitle ?? null,
-              ctaDescription: tr.ctaDescription ?? null,
-              ctaButtonLabel: tr.ctaButtonLabel ?? null,
-              internalLinks: tr.internalLinks || [],
-              sources: sanitizedSources,
-              bodyMarkdown,
-              status: 'published',
-            },
-            status: 'published',
-            editedBy: principal.login,
-          },
-          nowMs
-        );
-
-        importedTranslations++;
-      }
+      const res = await importSingleStaticArticleToD1(
+        db,
+        staticArticle,
+        principal.login,
+        nowMs
+      );
+      if (res.importedArticle) importedArticles++;
+      else skippedArticles++;
+      importedTranslations += res.importedTranslations;
+      skippedTranslations += res.skippedTranslations;
     }
 
     await recordAuditLog(
@@ -1167,6 +1357,7 @@ export async function onRequestPost(context: {
       `articles=${importedArticles}, translations=${importedTranslations}`,
       nowMs
     );
+    await invalidateBlogEdgeCache(request.url);
 
     return jsonResponse({
       ok: true,
@@ -1262,6 +1453,19 @@ export async function onRequestPost(context: {
     const allErrors: BlogValidationIssue[] = [];
     const allWarnings: BlogValidationWarning[] = [];
 
+    const sanitizedPhoto = sanitizeFeaturedPhoto(body.featuredPhoto);
+    if (sanitizedPhoto && !isValidSameOriginBlogImageSrc(sanitizedPhoto.src)) {
+      return jsonResponse(
+        {
+          ok: false,
+          errorCode: 'INVALID_FEATURED_PHOTO',
+          message:
+            'La photo d’en-tête doit utiliser un chemin de même origine (/blog/* ou /media/blog/*) sans SVG.',
+        },
+        400
+      );
+    }
+
     for (const [loc, trInput] of localeEntries) {
       if (
         trInput &&
@@ -1283,7 +1487,7 @@ export async function onRequestPost(context: {
         db,
         rawId,
         loc,
-        trInput || {},
+        { ...(trInput || {}), featuredPhoto: sanitizedPhoto },
         VALID_BLOG_STATUSES.has(requestedStatus) ? requestedStatus : 'draft'
       );
       if (!norm.ok) {
@@ -1319,6 +1523,17 @@ export async function onRequestPost(context: {
       status === 'published'
         ? String(body.publishedAt || new Date(nowMs).toISOString().slice(0, 10))
         : null;
+    const primaryPlatform = body.primaryPlatform
+      ? String(body.primaryPlatform).trim()
+      : null;
+    const featuredFlag = body.featured ? 1 : 0;
+    const relatedIds = Array.isArray(body.relatedArticleIds)
+      ? body.relatedArticleIds.map((x) => String(x).trim()).filter(Boolean)
+      : [];
+    const featuredImageJson =
+      body.featuredImage && typeof body.featuredImage === 'object'
+        ? JSON.stringify(body.featuredImage)
+        : null;
 
     const articleRow: D1BlogArticleRow = {
       id: rawId,
@@ -1335,6 +1550,11 @@ export async function onRequestPost(context: {
       published_at: publishedAt,
       created_at: nowMs,
       updated_at: nowMs,
+      featured_photo: sanitizedPhoto ? JSON.stringify(sanitizedPhoto) : null,
+      featured_image_json: featuredImageJson,
+      primary_platform: primaryPlatform,
+      featured: featuredFlag,
+      related_article_ids: JSON.stringify(relatedIds),
     };
 
     await db
@@ -1342,8 +1562,9 @@ export async function onRequestPost(context: {
         `INSERT INTO blog_articles (
           id, category, tool_route, secondary_tool_route, status,
           previous_status, trashed_at, created_by, updated_by,
-          published_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+          published_at, created_at, updated_at,
+          featured_photo, featured_image_json, primary_platform, featured, related_article_ids
+        ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         articleRow.id,
@@ -1356,7 +1577,12 @@ export async function onRequestPost(context: {
         articleRow.updated_by,
         articleRow.published_at,
         articleRow.created_at,
-        articleRow.updated_at
+        articleRow.updated_at,
+        articleRow.featured_photo,
+        articleRow.featured_image_json,
+        articleRow.primary_platform,
+        articleRow.featured,
+        articleRow.related_article_ids
       )
       .run();
 
@@ -1378,6 +1604,10 @@ export async function onRequestPost(context: {
       'blog.create',
       `${rawId} (${status})`,
       nowMs
+    );
+    await invalidateBlogEdgeCache(
+      request.url,
+      normalizedTranslations.map((t) => ({ locale: t.locale, slug: t.slug }))
     );
 
     return jsonResponse(
@@ -1404,10 +1634,47 @@ export async function onRequestPost(context: {
     );
   }
 
-  const existingArticle = await db
+  let existingArticle = await db
     .prepare(`SELECT * FROM blog_articles WHERE id = ?`)
     .bind(articleId)
     .first<D1BlogArticleRow>();
+
+  // Auto-import d'un article statique vers D1 lors de sa première édition / corbeille / publication
+  if (!existingArticle) {
+    const staticMatch = BLOG_ARTICLES.find((a) => a.id === articleId);
+    if (staticMatch) {
+      if (
+        (action === 'update' || action === 'submit_review') &&
+        !principal.isOwner &&
+        !principal.permissions.includes('blog.edit_all')
+      ) {
+        return jsonResponse(
+          {
+            ok: false,
+            errorCode: 'FORBIDDEN',
+            message:
+              "Accès refusé : le droit blog.edit_all est requis pour modifier un article statique existant.",
+          },
+          403
+        );
+      }
+      if (action === 'trash' || action === 'restore') {
+        const delCheck = await requirePermission(request, env, 'blog.delete');
+        if (!delCheck.ok) return delCheck.response;
+      }
+      if (action === 'publish' || action === 'unpublish') {
+        const pubCheck = await requirePermission(request, env, 'blog.publish');
+        if (!pubCheck.ok) return pubCheck.response;
+      }
+      const imported = await importSingleStaticArticleToD1(
+        db,
+        staticMatch,
+        'vidnex-editorial',
+        nowMs
+      );
+      existingArticle = imported.articleRow;
+    }
+  }
 
   if (!existingArticle) {
     return jsonResponse(
@@ -1436,7 +1703,11 @@ export async function onRequestPost(context: {
       ? (String(body.status).trim() as BlogStatus)
       : undefined;
 
-    if (requestedStatus === 'published' && !hasPublishPermission(principal)) {
+    if (
+      requestedStatus === 'published' &&
+      existingArticle.status !== 'published' &&
+      !hasPublishPermission(principal)
+    ) {
       return jsonResponse(
         {
           ok: false,
@@ -1448,13 +1719,46 @@ export async function onRequestPost(context: {
       );
     }
 
-    // Un compte sans blog.publish ne peut jamais maintenir ou passer un article en published
-    let nextStatus: BlogStatus =
+    const nextStatus: BlogStatus =
       requestedStatus && VALID_BLOG_STATUSES.has(requestedStatus)
         ? requestedStatus
         : existingArticle.status;
-    if (nextStatus === 'published' && !hasPublishPermission(principal)) {
-      nextStatus = 'in_review';
+
+    const existingPhoto = safeJsonParse<BlogFeaturedPhoto | null>(
+      existingArticle.featured_photo,
+      null
+    );
+    let nextFeaturedPhoto: BlogFeaturedPhoto | null = existingPhoto;
+    if (body.featuredPhoto !== undefined) {
+      if (body.featuredPhoto === null) {
+        nextFeaturedPhoto = null;
+      } else {
+        const parsedPhoto = sanitizeFeaturedPhoto(body.featuredPhoto);
+        if (parsedPhoto && !isValidSameOriginBlogImageSrc(parsedPhoto.src)) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'INVALID_FEATURED_PHOTO',
+              message:
+                'La photo d’en-tête doit utiliser un chemin de même origine (/blog/* ou /media/blog/*) sans SVG.',
+            },
+            400
+          );
+        }
+        // Merge alt/caption locales with existing photo if same src
+        if (parsedPhoto && existingPhoto && existingPhoto.src === parsedPhoto.src) {
+          nextFeaturedPhoto = {
+            ...parsedPhoto,
+            alt: { ...(existingPhoto.alt || {}), ...(parsedPhoto.alt || {}) },
+            caption: {
+              ...(existingPhoto.caption || {}),
+              ...(parsedPhoto.caption || {}),
+            },
+          };
+        } else {
+          nextFeaturedPhoto = parsedPhoto;
+        }
+      }
     }
 
     const rawTranslations = (body.translations || {}) as Record<
@@ -1474,9 +1778,19 @@ export async function onRequestPost(context: {
     const allWarnings: BlogValidationWarning[] = [];
 
     for (const [loc, trInput] of Object.entries(rawTranslations)) {
+      // Règle SEO : le slug est verrouillé dès que l'article ou la traduction a été publié(e)
+      const existingTr = await db
+        .prepare(
+          `SELECT * FROM blog_translations WHERE article_id = ? AND locale = ?`
+        )
+        .bind(articleId, loc)
+        .first<D1BlogTranslationRow>();
+
+      const alreadyPublishedTr = existingTr?.status === 'published';
       if (
         trInput &&
         trInput.status === 'published' &&
+        !alreadyPublishedTr &&
         !hasPublishPermission(principal)
       ) {
         return jsonResponse(
@@ -1490,12 +1804,36 @@ export async function onRequestPost(context: {
         );
       }
 
+      const incomingSlug = String((trInput || {}).slug || '')
+        .trim()
+        .toLowerCase();
+      const isTranslationLocked =
+        Boolean(existingTr) &&
+        (existingTr!.status === 'published' ||
+          existingArticle.status === 'published' ||
+          Boolean(existingArticle.published_at));
+      if (
+        isTranslationLocked &&
+        incomingSlug &&
+        existingTr &&
+        incomingSlug !== String(existingTr.slug).trim().toLowerCase()
+      ) {
+        return jsonResponse(
+          {
+            ok: false,
+            errorCode: 'SLUG_LOCKED_AFTER_PUBLISH',
+            message: `Le slug "${existingTr.slug}" est verrouillé après publication et ne peut plus être modifié.`,
+          },
+          400
+        );
+      }
+
       const norm = await validateAndNormalizeTranslation(
         db,
         articleId,
         loc,
-        trInput || {},
-        nextStatus
+        { ...(trInput || {}), featuredPhoto: nextFeaturedPhoto },
+        existingTr ? existingTr.status : nextStatus
       );
       if (!norm.ok) {
         allErrors.push(...norm.errors);
@@ -1503,6 +1841,7 @@ export async function onRequestPost(context: {
       } else {
         if (
           norm.data.status === 'published' &&
+          !alreadyPublishedTr &&
           !hasPublishPermission(principal)
         ) {
           norm.data.status = 'in_review';
@@ -1541,18 +1880,46 @@ export async function onRequestPost(context: {
           ? String(body.secondaryToolRoute).trim()
           : null
         : existingArticle.secondary_tool_route;
-    const nextPublishedAt =
-      nextStatus === 'published'
-        ? existingArticle.published_at ||
-          new Date(nowMs).toISOString().slice(0, 10)
-        : existingArticle.published_at;
+    const nextPrimaryPlatform =
+      body.primaryPlatform !== undefined
+        ? body.primaryPlatform
+          ? String(body.primaryPlatform).trim()
+          : null
+        : existingArticle.primary_platform ?? null;
+    const nextFeatured =
+      body.featured !== undefined
+        ? body.featured
+          ? 1
+          : 0
+        : Number(existingArticle.featured || 0);
+    const nextRelatedIds =
+      body.relatedArticleIds !== undefined && Array.isArray(body.relatedArticleIds)
+        ? JSON.stringify(
+            body.relatedArticleIds.map((x) => String(x).trim()).filter(Boolean)
+          )
+        : existingArticle.related_article_ids ?? '[]';
+    const nextFeaturedImageJson =
+      body.featuredImage !== undefined
+        ? body.featuredImage && typeof body.featuredImage === 'object'
+          ? JSON.stringify(body.featuredImage)
+          : null
+        : existingArticle.featured_image_json ?? null;
+
+    // Règle SEO : datePublished ne change JAMAIS après la première publication
+    const nextPublishedAt = existingArticle.published_at
+      ? existingArticle.published_at
+      : nextStatus === 'published'
+      ? new Date(nowMs).toISOString().slice(0, 10)
+      : null;
 
     await db
       .prepare(
         `UPDATE blog_articles SET
           category = ?, tool_route = ?, secondary_tool_route = ?,
           status = ?, previous_status = ?, trashed_at = ?,
-          updated_by = ?, published_at = ?, updated_at = ?
+          updated_by = ?, published_at = ?, updated_at = ?,
+          featured_photo = ?, featured_image_json = ?, primary_platform = ?,
+          featured = ?, related_article_ids = ?
         WHERE id = ?`
       )
       .bind(
@@ -1567,6 +1934,11 @@ export async function onRequestPost(context: {
         principal.login,
         nextPublishedAt,
         nowMs,
+        nextFeaturedPhoto ? JSON.stringify(nextFeaturedPhoto) : null,
+        nextFeaturedImageJson,
+        nextPrimaryPlatform,
+        nextFeatured,
+        nextRelatedIds,
         articleId
       )
       .run();
@@ -1590,11 +1962,18 @@ export async function onRequestPost(context: {
       `${articleId} (${nextStatus})`,
       nowMs
     );
+    await invalidateBlogEdgeCache(
+      request.url,
+      normalizedTranslations.map((t) => ({ locale: t.locale, slug: t.slug }))
+    );
 
     return jsonResponse({
       ok: true,
       articleId,
       status: nextStatus,
+      publishedAt: nextPublishedAt,
+      updatedAt: nowMs,
+      dateModified: new Date(nowMs).toISOString().slice(0, 10),
       warnings: allWarnings,
     });
   }
@@ -1701,6 +2080,14 @@ export async function onRequestPost(context: {
       .run();
 
     await recordAuditLog(env, principal.login, 'blog.trash', articleId, nowMs);
+    const trashedTrs = await db
+      .prepare(`SELECT locale, slug FROM blog_translations WHERE article_id = ?`)
+      .bind(articleId)
+      .all<{ locale: string; slug: string }>();
+    await invalidateBlogEdgeCache(
+      request.url,
+      (trashedTrs.results || []).map((r) => ({ locale: r.locale, slug: r.slug }))
+    );
 
     return jsonResponse({
       ok: true,
@@ -1765,6 +2152,14 @@ export async function onRequestPost(context: {
       'blog.restore',
       `${articleId} (${restoredStatus})`,
       nowMs
+    );
+    const restoredTrs = await db
+      .prepare(`SELECT locale, slug FROM blog_translations WHERE article_id = ?`)
+      .bind(articleId)
+      .all<{ locale: string; slug: string }>();
+    await invalidateBlogEdgeCache(
+      request.url,
+      (restoredTrs.results || []).map((r) => ({ locale: r.locale, slug: r.slug }))
     );
 
     return jsonResponse({
@@ -1960,6 +2355,14 @@ export async function onRequestPost(context: {
       action === 'publish' ? 'blog.publish' : 'blog.unpublish',
       articleId,
       nowMs
+    );
+    const pubTrs = await db
+      .prepare(`SELECT locale, slug FROM blog_translations WHERE article_id = ?`)
+      .bind(articleId)
+      .all<{ locale: string; slug: string }>();
+    await invalidateBlogEdgeCache(
+      request.url,
+      (pubTrs.results || []).map((r) => ({ locale: r.locale, slug: r.slug }))
     );
 
     return jsonResponse({

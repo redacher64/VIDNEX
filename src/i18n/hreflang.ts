@@ -437,7 +437,9 @@ export function buildHeadMetadataForRoute(
           '@type': 'BlogPosting',
           headline: item.translation.title,
           url: getCanonicalUrl(item.canonicalPath),
-          image: getOgImageUrlForPage(item.article.primaryPlatform || 'blog'),
+          image: item.article.featuredPhoto?.src
+            ? buildAbsoluteUrl(item.article.featuredPhoto.src)
+            : getOgImageUrlForPage(item.article.primaryPlatform || 'blog'),
           datePublished:
             item.translation.publishedAt || item.article.publishedAt,
           dateModified: item.translation.updatedAt || item.article.updatedAt,
@@ -527,12 +529,32 @@ export function buildHeadMetadataForRoute(
 
     const title = clampSocialText(translation.metaTitle, 60);
     const description = clampSocialText(translation.metaDescription, 150);
-    const ogImageAlt =
-      article.featuredImage.alt[blogLoc] ||
-      article.featuredImage.alt.en ||
-      title;
+    const featuredPhoto = article.featuredPhoto?.src
+      ? article.featuredPhoto
+      : null;
+    const featuredPhotoUrl = featuredPhoto
+      ? buildAbsoluteUrl(featuredPhoto.src)
+      : null;
+    const featuredPhotoMimeType = featuredPhoto
+      ? /\.png$/i.test(featuredPhoto.src)
+        ? 'image/png'
+        : /\.jpe?g$/i.test(featuredPhoto.src)
+        ? 'image/jpeg'
+        : 'image/webp'
+      : OG_IMAGE_TYPE;
 
-    const articleImage = getOgImageUrlForPage(article.primaryPlatform || 'blog');
+    const ogImageAlt = featuredPhoto
+      ? featuredPhoto.alt?.[blogLoc] || featuredPhoto.alt?.en || title
+      : article.featuredImage.alt[blogLoc] ||
+        article.featuredImage.alt.en ||
+        title;
+
+    const resolvedArticleOgImage = featuredPhotoUrl || ogImage;
+    const resolvedArticleOgWidth = featuredPhoto?.width || OG_IMAGE_WIDTH;
+    const resolvedArticleOgHeight = featuredPhoto?.height || OG_IMAGE_HEIGHT;
+    const articleImage =
+      featuredPhotoUrl ||
+      getOgImageUrlForPage(article.primaryPlatform || 'blog');
     const articlePublishedAt = translation.publishedAt || article.publishedAt;
     const articleUpdatedAt = translation.updatedAt || article.updatedAt;
 
@@ -628,18 +650,18 @@ export function buildHeadMetadataForRoute(
       ogTitle: title,
       ogDescription: description,
       ogUrl: canonicalUrl,
-      ogImage,
-      ogImageSecureUrl: ogImage,
-      ogImageType: OG_IMAGE_TYPE,
-      ogImageWidth: OG_IMAGE_WIDTH,
-      ogImageHeight: OG_IMAGE_HEIGHT,
+      ogImage: resolvedArticleOgImage,
+      ogImageSecureUrl: resolvedArticleOgImage,
+      ogImageType: featuredPhotoMimeType,
+      ogImageWidth: String(resolvedArticleOgWidth),
+      ogImageHeight: String(resolvedArticleOgHeight),
       ogImageAlt,
       ogLocale,
       ogLocaleAlternates,
       twitterCard: 'summary_large_image',
       twitterTitle: title,
       twitterDescription: description,
-      twitterImage: ogImage,
+      twitterImage: resolvedArticleOgImage,
       twitterImageAlt: ogImageAlt,
       hreflangs,
       jsonLdGraph: {

@@ -3,14 +3,17 @@ import {
   BLOG_HUB_SEO,
   type BlogInternalLink,
   type BlogLocale,
+  type ResolvedBlogArticle,
   getBlogArticlePath,
   getBlogHomePath,
   getBlogUiLabels,
+  getDynamicBlogVersion,
   getPublishedArticleById,
   getPublishedArticleBySlug,
   getPublishedArticleTranslations,
   getRelatedArticlesForLocale,
   isBlogHubLocale,
+  subscribeDynamicBlogUpdates,
 } from '../data/blogArticles.ts';
 import {
   getLocalizedPagePath,
@@ -33,6 +36,7 @@ interface BlogArticleViewProps {
   blogSlug: string;
   onNavigatePath: (path: string) => void;
   onNavigatePage: (pageKey: PageKey) => void;
+  overrideResolved?: ResolvedBlogArticle | null;
 }
 
 export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
@@ -40,13 +44,24 @@ export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
   blogSlug,
   onNavigatePath,
   onNavigatePage,
+  overrideResolved,
 }) => {
   const blogLocale: BlogLocale = isBlogHubLocale(locale) ? locale : 'en';
-  const resolved = getPublishedArticleBySlug(blogLocale, blogSlug);
+  const [, setOverlayVersion] = useState(() => getDynamicBlogVersion());
+  useEffect(() => {
+    return subscribeDynamicBlogUpdates(() => {
+      setOverlayVersion(getDynamicBlogVersion());
+    });
+  }, []);
+
+  const resolved =
+    overrideResolved !== undefined
+      ? overrideResolved
+      : getPublishedArticleBySlug(blogLocale, blogSlug);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   useEffect(() => {
-    if (resolved) {
+    if (resolved && !overrideResolved) {
       trackBlogArticleView(
         blogLocale,
         resolved.article.id,
@@ -54,7 +69,7 @@ export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
         resolved.article.category
       );
     }
-  }, [blogLocale, resolved]);
+  }, [blogLocale, resolved, overrideResolved]);
 
   if (!resolved) {
     return null;
@@ -85,6 +100,9 @@ export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
           return getBlogArticlePath(blogLocale, localTr.localizedSlug);
         }
       }
+    }
+    if (link.route && link.route.startsWith('/') && !link.route.startsWith('//')) {
+      return link.route;
     }
     return blogHubHref;
   };
@@ -282,11 +300,36 @@ export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
             </div>
           )}
 
-          {/* Featured Technical Diagram with Figcaption */}
-          <BlogDiagramIllustration
-            illustration={article.featuredImage}
-            locale={blogLocale}
-          />
+          {/* Featured Photo (if provided) or Technical SVG Diagram fallback */}
+          {article.featuredPhoto && article.featuredPhoto.src ? (
+            <figure className="my-6 rounded-2xl overflow-hidden bg-orange-50/60 dark:bg-[#18110c] border border-orange-200/80 dark:border-orange-900/60 shadow-sm">
+              <img
+                src={article.featuredPhoto.src}
+                width={article.featuredPhoto.width || 1200}
+                height={article.featuredPhoto.height || 630}
+                alt={
+                  article.featuredPhoto.alt?.[blogLocale] ||
+                  article.featuredPhoto.alt?.en ||
+                  translation.title
+                }
+                decoding="async"
+                fetchPriority="high"
+                className="w-full h-auto block object-cover"
+              />
+              {(article.featuredPhoto.caption?.[blogLocale] ||
+                article.featuredPhoto.caption?.en) && (
+                <figcaption className="px-4 py-3 bg-orange-50/70 dark:bg-[#1c140e] border-t border-orange-200/60 dark:border-orange-900/50 font-mono text-xs text-[#6c4e40] dark:text-orange-200/80 leading-relaxed">
+                  {article.featuredPhoto.caption?.[blogLocale] ||
+                    article.featuredPhoto.caption?.en}
+                </figcaption>
+              )}
+            </figure>
+          ) : (
+            <BlogDiagramIllustration
+              illustration={article.featuredImage}
+              locale={blogLocale}
+            />
+          )}
 
           {/* Structured Content Sections */}
           <div className="space-y-8 max-w-[65ch]">
@@ -307,6 +350,24 @@ export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
                     {p}
                   </p>
                 ))}
+                {sec.image && sec.image.src && (
+                  <figure className="my-4 rounded-xl overflow-hidden bg-orange-50/50 dark:bg-[#18110c] border border-orange-200/80 dark:border-orange-900/60">
+                    <img
+                      src={sec.image.src}
+                      width={sec.image.width || 1200}
+                      height={sec.image.height || 675}
+                      alt={sec.image.alt || sec.heading}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-auto block object-cover"
+                    />
+                    {sec.image.caption && (
+                      <figcaption className="px-4 py-2.5 bg-orange-50/70 dark:bg-[#1c140e] border-t border-orange-200/60 dark:border-orange-900/50 font-mono text-xs text-[#6c4e40] dark:text-orange-200/80 leading-relaxed">
+                        {sec.image.caption}
+                      </figcaption>
+                    )}
+                  </figure>
+                )}
                 {sec.orderedSteps && sec.orderedSteps.length > 0 && (
                   <ol className="list-decimal pl-5 space-y-2.5 text-sm sm:text-base text-[#4a3327] dark:text-orange-100/85 leading-relaxed">
                     {sec.orderedSteps.map((step, sIdx) => (
@@ -497,11 +558,13 @@ export const BlogArticleView: React.FC<BlogArticleViewProps> = ({
                       rel="noopener noreferrer"
                       className="text-orange-700 dark:text-amber-400 hover:underline font-medium"
                     >
-                      {src.title}
+                      {src.title || (src as unknown as { label?: string }).label || src.url}
                     </a>{' '}
-                    <span className="text-[#6c4e40] dark:text-orange-200/70 font-mono text-xs">
-                      — {src.publisher}
-                    </span>
+                    {src.publisher && (
+                      <span className="text-[#6c4e40] dark:text-orange-200/70 font-mono text-xs">
+                        — {src.publisher}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>

@@ -98,6 +98,7 @@ export async function hashIpAddress(
 const bootstrappedDbs = new WeakSet<object>();
 const migratedColumnsDbs = new WeakSet<object>();
 const migratedEngineColumnsDbs = new WeakSet<object>();
+const migratedBlogColumnsDbs = new WeakSet<object>();
 
 const D1_BOOTSTRAP_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -121,8 +122,10 @@ const D1_BOOTSTRAP_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_users_login ON users(login)`,
   `CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at DESC)`,
-  `CREATE TABLE IF NOT EXISTS blog_articles (id TEXT PRIMARY KEY, category TEXT NOT NULL, tool_route TEXT, secondary_tool_route TEXT, status TEXT NOT NULL DEFAULT 'draft', previous_status TEXT DEFAULT 'draft', trashed_at INTEGER, created_by TEXT NOT NULL, updated_by TEXT NOT NULL, published_at TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS blog_articles (id TEXT PRIMARY KEY, category TEXT NOT NULL, tool_route TEXT, secondary_tool_route TEXT, status TEXT NOT NULL DEFAULT 'draft', previous_status TEXT DEFAULT 'draft', trashed_at INTEGER, created_by TEXT NOT NULL, updated_by TEXT NOT NULL, published_at TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, featured_photo TEXT, featured_image_json TEXT, primary_platform TEXT, featured INTEGER NOT NULL DEFAULT 0, related_article_ids TEXT NOT NULL DEFAULT '[]')`,
   `CREATE INDEX IF NOT EXISTS idx_blog_articles_status ON blog_articles(status)`,
+  `CREATE TABLE IF NOT EXISTS blog_media (id TEXT PRIMARY KEY, mime_type TEXT NOT NULL DEFAULT 'image/webp', width INTEGER NOT NULL, height INTEGER NOT NULL, size_bytes INTEGER NOT NULL, alt TEXT NOT NULL DEFAULT '', data BLOB NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_blog_media_created_at ON blog_media(created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS blog_translations (id INTEGER PRIMARY KEY AUTOINCREMENT, article_id TEXT NOT NULL, locale TEXT NOT NULL, slug TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', excerpt TEXT NOT NULL DEFAULT '', meta_title TEXT NOT NULL DEFAULT '', meta_description TEXT NOT NULL DEFAULT '', primary_keyword TEXT NOT NULL DEFAULT '', secondary_keywords TEXT NOT NULL DEFAULT '[]', search_intent TEXT NOT NULL DEFAULT '', reading_time_minutes INTEGER NOT NULL DEFAULT 5, quick_answer TEXT, key_takeaways TEXT NOT NULL DEFAULT '[]', introduction TEXT NOT NULL DEFAULT '[]', table_of_contents TEXT NOT NULL DEFAULT '[]', content_sections TEXT NOT NULL DEFAULT '[]', faq TEXT NOT NULL DEFAULT '[]', cta_title TEXT, cta_description TEXT, cta_button_label TEXT, internal_links TEXT NOT NULL DEFAULT '[]', sources TEXT NOT NULL DEFAULT '[]', body_markdown TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', updated_by TEXT NOT NULL DEFAULT 'admin', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(article_id, locale), UNIQUE(locale, slug))`,
   `CREATE INDEX IF NOT EXISTS idx_blog_translations_article_id ON blog_translations(article_id)`,
   `CREATE INDEX IF NOT EXISTS idx_blog_translations_locale_slug ON blog_translations(locale, slug)`,
@@ -191,6 +194,20 @@ export async function ensureD1Schema(rawDb?: D1Database | null): Promise<void> {
       // Ignorer
     }
   }
+
+  if (!migratedBlogColumnsDbs.has(rawDb)) {
+    try {
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN featured_photo TEXT').run().catch(() => {});
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN featured_image_json TEXT').run().catch(() => {});
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN primary_platform TEXT').run().catch(() => {});
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN featured INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+      await rawDb.prepare("ALTER TABLE blog_articles ADD COLUMN related_article_ids TEXT NOT NULL DEFAULT '[]'").run().catch(() => {});
+      await rawDb.prepare("CREATE TABLE IF NOT EXISTS blog_media (id TEXT PRIMARY KEY, mime_type TEXT NOT NULL DEFAULT 'image/webp', width INTEGER NOT NULL, height INTEGER NOT NULL, size_bytes INTEGER NOT NULL, alt TEXT NOT NULL DEFAULT '', data BLOB NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)").run().catch(() => {});
+      migratedBlogColumnsDbs.add(rawDb);
+    } catch {
+      // Ignorer
+    }
+  }
 }
 
 async function ensureSchemaOnError(rawDb: D1Database, err: unknown): Promise<boolean> {
@@ -225,6 +242,26 @@ async function ensureSchemaOnError(rawDb: D1Database, err: unknown): Promise<boo
       await rawDb.prepare('ALTER TABLE engine_status ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
       await rawDb.prepare('ALTER TABLE engine_status ADD COLUMN alert_sent INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
       migratedEngineColumnsDbs.add(rawDb);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (
+    msg.includes('no such column: featured_photo') ||
+    msg.includes('no such column: featured_image_json') ||
+    msg.includes('no such column: primary_platform') ||
+    msg.includes('no such column: featured') ||
+    msg.includes('no such column: related_article_ids')
+  ) {
+    if (migratedBlogColumnsDbs.has(rawDb)) return false;
+    try {
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN featured_photo TEXT').run().catch(() => {});
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN featured_image_json TEXT').run().catch(() => {});
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN primary_platform TEXT').run().catch(() => {});
+      await rawDb.prepare('ALTER TABLE blog_articles ADD COLUMN featured INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+      await rawDb.prepare("ALTER TABLE blog_articles ADD COLUMN related_article_ids TEXT NOT NULL DEFAULT '[]'").run().catch(() => {});
+      migratedBlogColumnsDbs.add(rawDb);
       return true;
     } catch {
       return false;
@@ -478,6 +515,23 @@ export function createMemoryD1Database(): D1Database {
     published_at: string | null;
     created_at: number;
     updated_at: number;
+    featured_photo: string | null;
+    featured_image_json: string | null;
+    primary_platform: string | null;
+    featured: number;
+    related_article_ids: string;
+  }
+
+  interface BlogMediaRow {
+    id: string;
+    mime_type: string;
+    width: number;
+    height: number;
+    size_bytes: number;
+    alt: string;
+    data: Uint8Array;
+    created_by: string;
+    created_at: number;
   }
 
   interface BlogTranslationRow {
@@ -636,6 +690,7 @@ export function createMemoryD1Database(): D1Database {
   let blogTranslations: BlogTranslationRow[] = [];
   let blogRevisions: BlogRevisionRow[] = [];
   let blogRedirects: BlogRedirectRow[] = [];
+  const blogMedia = new Map<string, BlogMediaRow>();
 
   function buildStatement(sql: string, boundValues: unknown[] = []): D1PreparedStatement {
     const normalized = sql.replace(/\s+/g, ' ').trim();
@@ -1381,6 +1436,12 @@ export function createMemoryD1Database(): D1Database {
           published_at: boundValues[9] != null ? String(boundValues[9]) : null,
           created_at: Number(boundValues[10] || Date.now()),
           updated_at: Number(boundValues[11] || Date.now()),
+          featured_photo: boundValues[12] != null ? String(boundValues[12]) : null,
+          featured_image_json: boundValues[13] != null ? String(boundValues[13]) : null,
+          primary_platform: boundValues[14] != null ? String(boundValues[14]) : null,
+          featured: boundValues[15] != null ? Number(boundValues[15]) : 0,
+          related_article_ids:
+            boundValues[16] != null ? String(boundValues[16]) : '[]',
         };
         blogArticles.push(row);
         return [{ ...row }];
@@ -1390,7 +1451,32 @@ export function createMemoryD1Database(): D1Database {
         const idx = blogArticles.findIndex((a) => a.id === id);
         if (idx === -1) return [];
         const current = { ...blogArticles[idx] };
-        if (lower.includes('set category = ?')) {
+        if (lower.includes('featured_photo = ?') && lower.includes('set category = ?')) {
+          current.category = String(boundValues[0] || current.category);
+          current.tool_route =
+            boundValues[1] != null ? String(boundValues[1]) : null;
+          current.secondary_tool_route =
+            boundValues[2] != null ? String(boundValues[2]) : null;
+          current.status = String(boundValues[3] || current.status);
+          current.previous_status =
+            boundValues[4] != null ? String(boundValues[4]) : current.previous_status;
+          current.trashed_at =
+            boundValues[5] != null ? Number(boundValues[5]) : null;
+          current.updated_by = String(boundValues[6] || current.updated_by);
+          current.published_at =
+            boundValues[7] != null ? String(boundValues[7]) : null;
+          current.updated_at = Number(boundValues[8] || Date.now());
+          current.featured_photo =
+            boundValues[9] != null ? String(boundValues[9]) : null;
+          current.featured_image_json =
+            boundValues[10] != null ? String(boundValues[10]) : null;
+          current.primary_platform =
+            boundValues[11] != null ? String(boundValues[11]) : null;
+          current.featured =
+            boundValues[12] != null ? Number(boundValues[12]) : current.featured;
+          current.related_article_ids =
+            boundValues[13] != null ? String(boundValues[13]) : current.related_article_ids;
+        } else if (lower.includes('set category = ?')) {
           current.category = String(boundValues[0] || current.category);
           current.tool_route =
             boundValues[1] != null ? String(boundValues[1]) : null;
@@ -1712,6 +1798,57 @@ export function createMemoryD1Database(): D1Database {
         return [...blogRedirects].sort(
           (a, b) => b.created_at - a.created_at || b.id - a.id
         );
+      }
+
+      // 14. BLOG_MEDIA
+      if (lower.startsWith('insert into blog_media')) {
+        const id = String(boundValues[0] || '');
+        const rawData = boundValues[6];
+        const bytes =
+          rawData instanceof Uint8Array
+            ? new Uint8Array(rawData)
+            : rawData instanceof ArrayBuffer
+            ? new Uint8Array(rawData)
+            : Array.isArray(rawData)
+            ? new Uint8Array(rawData as number[])
+            : new Uint8Array();
+        const row: BlogMediaRow = {
+          id,
+          mime_type: String(boundValues[1] || 'image/webp'),
+          width: Number(boundValues[2] || 0),
+          height: Number(boundValues[3] || 0),
+          size_bytes: Number(boundValues[4] || bytes.byteLength),
+          alt: String(boundValues[5] || ''),
+          data: bytes,
+          created_by: String(boundValues[7] || 'admin'),
+          created_at: Number(boundValues[8] || Date.now()),
+        };
+        blogMedia.set(id, row);
+        return [{ ...row }];
+      }
+      if (lower.startsWith('select') && lower.includes('from blog_media')) {
+        if (lower.includes('where id = ?')) {
+          const id = String(boundValues[0] || '');
+          const found = blogMedia.get(id);
+          return found ? [{ ...found, data: new Uint8Array(found.data) }] : [];
+        }
+        return Array.from(blogMedia.values())
+          .sort((a, b) => b.created_at - a.created_at)
+          .map((m) => ({
+            id: m.id,
+            mime_type: m.mime_type,
+            width: m.width,
+            height: m.height,
+            size_bytes: m.size_bytes,
+            alt: m.alt,
+            created_by: m.created_by,
+            created_at: m.created_at,
+          }));
+      }
+      if (lower.startsWith('delete from blog_media where id = ?')) {
+        const id = String(boundValues[0] || '');
+        blogMedia.delete(id);
+        return [];
       }
 
       return [];

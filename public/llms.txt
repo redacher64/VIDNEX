@@ -7,12 +7,16 @@
 - **Nature du service** : Résolveur web de métadonnées publiques à la demande et boîte à outils créateurs 100 % côté navigateur (sans compte utilisateur, sans extension navigateur, sans stockage serveur des vidéos ou photos).
 - **Plateformes prises en charge (5)** : TikTok, Instagram, X (Twitter), Facebook, LinkedIn (photo de profil publique uniquement).
 - **Sélection multi-médias et archive ZIP côté navigateur** : Pour les carrousels Instagram, les diaporamas photo TikTok et les Stories publiques, VIDNEX affiche un écran de sélection préalable (cases à cocher, Tout sélectionner / Tout désélectionner, aperçu individuel, téléchargement unitaire ou archive groupée `.ZIP` jusqu’à 50 éléments / 50 Mo).
-- **Outils créateurs intégrés (100 % locaux)** : Découper une image / Split Image (`/tools/split-image`, décliné dans les 10 langues), traitement local HTML5 Canvas et JSZip sans aucune API ni upload serveur.
+- **Outils créateurs intégrés (100 % locaux)** : Hub des outils (`/tools`), Convertisseur Vidéo → MP3 / WAV (`/tools/video/video-to-mp3`, décodage Web Audio API, encodage MP3 `lamejs` 128–320 kbps et WAV 16-bit PCM manuel 44,1/48 kHz, découpe par forme d’onde, normalisation du volume, 500 Mo desktop / 200 Mo mobile, zéro upload serveur) et Découper une image / Split Image (`/tools/split-image`, HTML5 Canvas + JSZip), tous déclinés dans les 10 langues.
 - **Exclusions strictes** : VIDNEX ne prend PAS en charge YouTube, Snapchat, ni aucun compte privé, story privée ou publication protégée par connexion.
 - **Confidentialité et droit d’auteur** : Aucun stockage de comptes utilisateurs ni d’historique d’URLs. L’enregistrement est réservé aux publications publiques dans le respect du droit d’auteur des créateurs.
 
 ## Outils principaux et formats pris en charge
 
+- **Hub des outils (/tools)** — [FR: https://vidnex.space/tools](https://vidnex.space/tools) | [EN: https://vidnex.space/en/tools](https://vidnex.space/en/tools)
+  - Catalogue central regroupant les outils 100 % navigateur (Vidéo → MP3 / WAV, Découper une image) et les 5 téléchargeurs publics VIDNEX.
+- **Vidéo → MP3 / WAV (100 % navigateur)** — [FR: https://vidnex.space/tools/video/video-to-mp3](https://vidnex.space/tools/video/video-to-mp3) | [EN: https://vidnex.space/en/tools/video/video-to-mp3](https://vidnex.space/en/tools/video/video-to-mp3)
+  - Fonction : Extraction audio locale depuis MP4, MOV ou WebM via Web Audio API sans aucun upload ni API serveur. Encodage MP3 (`lamejs` : 128, 192, 256, 320 kbps) ou WAV PCM 16-bit manuel (44,1 / 48 kHz, mono ou stéréo), découpe d’extrait sur forme d’onde interactive avec poignées Début/Fin, normalisation du volume (-0,2 dB), barre de progression, taille estimée, lecteur d’aperçu et nom de fichier modifiable. Limite : 500 Mo sur ordinateur, 200 Mo sur mobile. Transfert direct en un clic depuis les téléchargeurs TikTok, Instagram, X et Facebook via « Extraire l’audio (MP3) » sans re-upload.
 - **TikTok** — [FR: https://vidnex.space/telecharger-video-tiktok](https://vidnex.space/telecharger-video-tiktok) | [EN: https://vidnex.space/en/tiktok-video-downloader](https://vidnex.space/en/tiktok-video-downloader)
   - Formats : Vidéo MP4 publique (sans filigrane lorsque la piste source le permet), piste audio MP3 ou M4A/AAC originale, diaporamas photos publics (téléchargement unitaire ou archive `.ZIP`) et photo de profil publique.
 - **Instagram** — [FR: https://vidnex.space/telecharger-reel-instagram](https://vidnex.space/telecharger-reel-instagram) | [EN: https://vidnex.space/en/instagram-reels-downloader](https://vidnex.space/en/instagram-reels-downloader)
@@ -29,6 +33,8 @@
 ## Pages principales et Informations légales
 
 - [Accueil VIDNEX (FR)](https://vidnex.space/) | [VIDNEX Home (EN)](https://vidnex.space/en)
+- [Tous les outils VIDNEX (FR)](https://vidnex.space/tools) | [All VIDNEX Tools (EN)](https://vidnex.space/en/tools)
+- [Vidéo → MP3 / WAV (FR)](https://vidnex.space/tools/video/video-to-mp3) | [Video to MP3 / WAV (EN)](https://vidnex.space/en/tools/video/video-to-mp3)
 - [Découper une image (FR)](https://vidnex.space/tools/split-image) | [Split Image Online (EN)](https://vidnex.space/en/tools/split-image)
 - [VIDNEX Blog (English)](https://vidnex.space/en/blog)
 - [VIDNEX Blog (Français)](https://vidnex.space/fr/blog)

@@ -69,10 +69,35 @@ import {
   onRequestPut as adminBlogPut,
   onRequestDelete as adminBlogDelete,
 } from './functions/api/admin/blog.ts';
+import { onRequestPost as adminBlogUploadPost } from './functions/api/admin/blog-upload.ts';
+import { serveBlogMediaById } from './functions/media/blog/[id].ts';
+import { onRequestGet as publicBlogGet } from './functions/api/blog.ts';
 import { onRequestGet as adminVisitorsGet } from './functions/api/admin/visitors.ts';
 import { onRequest as adminMiddleware } from './functions/_middleware.ts';
-import type { ExecutionContextLike } from './functions/_lib/db.ts';
-import { resolveBlogRedirectPath } from './src/i18n/config.ts';
+import {
+  getDb,
+  type ExecutionContextLike,
+} from './functions/_lib/db.ts';
+import {
+  buildDynamicLocaleSitemapXml,
+  buildDynamicSitemapIndexXml,
+  hasD1OverlayChanges,
+  loadPublicD1BlogOverlay,
+  lookupD1BlogRedirect,
+  rewriteHtmlHeadForBlogRoute,
+} from './functions/_lib/blogPublic.ts';
+import {
+  clearDynamicBlogData,
+  getPublishedArticleBySlug,
+  isBlogHubLocale,
+  setDynamicBlogData,
+  type BlogLocale,
+} from './src/data/blogArticles.ts';
+import {
+  resolveBlogRedirectPath,
+  SUPPORTED_LOCALES,
+  type SupportedLocale,
+} from './src/i18n/config.ts';
 
 export interface WorkerEnv extends ExtractEnv {
   ASSETS?: {
@@ -225,6 +250,24 @@ async function routeInner(
     return new Response('Method Not Allowed', { status: 405 });
   }
 
+  if (pathname === '/api/admin/blog/upload') {
+    if (request.method === 'POST') return adminBlogUploadPost({ request, env });
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  if (pathname === '/api/blog') {
+    if (request.method === 'GET') return publicBlogGet({ request, env });
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  const blogMediaMatch = pathname.match(/^\/media\/blog\/([a-zA-Z0-9_-]+)$/);
+  if (blogMediaMatch) {
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      return serveBlogMediaById(blogMediaMatch[1], request, env);
+    }
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
   if (pathname === '/api/admin/visitors') {
     if (request.method === 'GET') return adminVisitorsGet({ request, env });
     return new Response('Method Not Allowed', { status: 405 });
@@ -251,13 +294,199 @@ async function routeInner(
   if (pathname === '/llms.txt' && (request.method === 'GET' || request.method === 'HEAD')) {
     const { buildLlmsTxt } = await import('./src/i18n/config.ts');
     const { SITE_URL } = await import('./src/config/site.ts');
-    return new Response(request.method === 'HEAD' ? null : buildLlmsTxt(SITE_URL), {
+    const db = getDb(env);
+    let bodyText: string;
+    let hasLiveOverlay = false;
+    if (db) {
+      try {
+        const overlay = await loadPublicD1BlogOverlay(db);
+        hasLiveOverlay = hasD1OverlayChanges(overlay);
+        setDynamicBlogData(overlay);
+        try {
+          bodyText = buildLlmsTxt(SITE_URL);
+        } finally {
+          clearDynamicBlogData();
+        }
+      } catch {
+        bodyText = buildLlmsTxt(SITE_URL);
+      }
+    } else {
+      bodyText = buildLlmsTxt(SITE_URL);
+    }
+    return new Response(request.method === 'HEAD' ? null : bodyText, {
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'public, max-age=3600',
+        'Cache-Control': hasLiveOverlay
+          ? 'public, max-age=0, must-revalidate'
+          : 'public, max-age=3600',
       },
     });
+  }
+
+  // Dynamic sitemaps reflecting live D1 blog publications, lastmod updates, and trashed exclusions
+  if (
+    (request.method === 'GET' || request.method === 'HEAD') &&
+    (pathname === '/sitemap.xml' ||
+      pathname === '/sitemap-index.xml' ||
+      /^\/sitemap-([a-z]{2})\.xml$/i.test(pathname))
+  ) {
+    const db = getDb(env);
+    if (db) {
+      try {
+        const overlay = await loadPublicD1BlogOverlay(db);
+        if (hasD1OverlayChanges(overlay) || !env.ASSETS) {
+          const { SITE_URL } = await import('./src/config/site.ts');
+          let xml: string | null = null;
+          setDynamicBlogData(overlay);
+          try {
+            if (pathname === '/sitemap.xml' || pathname === '/sitemap-index.xml') {
+              xml = buildDynamicSitemapIndexXml(SITE_URL);
+            } else {
+              const locMatch = pathname.match(/^\/sitemap-([a-z]{2})\.xml$/i);
+              const candidateLoc = locMatch ? (locMatch[1].toLowerCase() as SupportedLocale) : null;
+              if (candidateLoc && SUPPORTED_LOCALES.includes(candidateLoc)) {
+                xml = buildDynamicLocaleSitemapXml(SITE_URL, candidateLoc);
+              }
+            }
+          } finally {
+            clearDynamicBlogData();
+          }
+          if (xml !== null) {
+            return new Response(request.method === 'HEAD' ? null : xml, {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/xml; charset=utf-8',
+                'Cache-Control': 'public, max-age=0, must-revalidate',
+              },
+            });
+          }
+        }
+      } catch {
+        // Fall back gracefully to static sitemap assets
+      }
+    }
+  }
+
+  // Live D1 blog route serving: 301 redirects, true 404 for trashed/unpublished articles,
+  // and live <head> + window.__VIDNEX_BLOG_D1__ hydration without redeploy
+  const publicBlogRouteMatch = pathname.match(
+    /^\/([a-z]{2})\/blog(?:\/([^/]+))?$/i
+  );
+  if (
+    publicBlogRouteMatch &&
+    (request.method === 'GET' || request.method === 'HEAD') &&
+    isBlogHubLocale(publicBlogRouteMatch[1].toLowerCase())
+  ) {
+    const blogLoc = publicBlogRouteMatch[1].toLowerCase() as BlogLocale;
+    const rawSlug = publicBlogRouteMatch[2] ? decodeURIComponent(publicBlogRouteMatch[2]) : null;
+    const db = getDb(env);
+
+    if (db) {
+      try {
+        if (rawSlug) {
+          const redirect = await lookupD1BlogRedirect(db, blogLoc, rawSlug);
+          if (redirect) {
+            return new Response(null, {
+              status: redirect.statusCode || 301,
+              headers: {
+                Location: `${url.origin}${redirect.targetPath}${url.search}`,
+                'Cache-Control': 'public, max-age=3600',
+              },
+            });
+          }
+        }
+
+        const overlay = await loadPublicD1BlogOverlay(db);
+        if (hasD1OverlayChanges(overlay)) {
+          let articleMissing = false;
+          let headMeta: Awaited<
+            ReturnType<typeof import('./src/i18n/hreflang.ts')['buildHeadMetadataForRoute']>
+          > | null = null;
+
+          const { buildHeadMetadataForRoute } = await import('./src/i18n/hreflang.ts');
+          setDynamicBlogData(overlay);
+          try {
+            if (rawSlug) {
+              const resolved = getPublishedArticleBySlug(blogLoc, rawSlug);
+              if (!resolved) {
+                articleMissing = true;
+              } else {
+                headMeta = buildHeadMetadataForRoute(blogLoc, 'blog_article', rawSlug);
+              }
+            } else {
+              headMeta = buildHeadMetadataForRoute(blogLoc, 'blog', null);
+            }
+          } finally {
+            clearDynamicBlogData();
+          }
+
+          if (articleMissing) {
+            if (env.ASSETS && typeof env.ASSETS.fetch === 'function') {
+              const notFoundRes = await env.ASSETS.fetch(
+                new Request(new URL('/404.html', url.origin).toString(), request)
+              );
+              if (notFoundRes.ok) {
+                const headers = new Headers(notFoundRes.headers);
+                headers.set('X-Robots-Tag', 'noindex, nofollow');
+                headers.set('Cache-Control', 'no-store');
+                return new Response(
+                  request.method === 'HEAD' ? null : notFoundRes.body,
+                  { status: 404, headers }
+                );
+              }
+            }
+            return new Response(request.method === 'HEAD' ? null : 'Not Found', {
+              status: 404,
+              headers: {
+                'Content-Type': 'text/plain; charset=utf-8',
+                'X-Robots-Tag': 'noindex, nofollow',
+                'Cache-Control': 'no-store',
+              },
+            });
+          }
+
+          if (headMeta && env.ASSETS && typeof env.ASSETS.fetch === 'function') {
+            const targetHtmlPath = `${pathname.replace(/\/+$/, '')}/index.html`;
+            let baseRes = await env.ASSETS.fetch(
+              new Request(new URL(targetHtmlPath, url.origin).toString(), {
+                method: 'GET',
+                headers: request.headers,
+              })
+            );
+            if (!baseRes.ok) {
+              baseRes = await env.ASSETS.fetch(
+                new Request(new URL('/index.html', url.origin).toString(), {
+                  method: 'GET',
+                  headers: request.headers,
+                })
+              );
+            }
+            if (baseRes.ok) {
+              const rawHtml = await baseRes.text();
+              const rewrittenHtml = rewriteHtmlHeadForBlogRoute(
+                rawHtml,
+                headMeta,
+                overlay
+              );
+              const headers = new Headers(baseRes.headers);
+              headers.set('Content-Type', 'text/html; charset=utf-8');
+              headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+              headers.delete('content-length');
+              return new Response(
+                request.method === 'HEAD' ? null : rewrittenHtml,
+                {
+                  status: 200,
+                  headers,
+                }
+              );
+            }
+          }
+        }
+      } catch {
+        // Fall through to static asset serving if D1 fails transiently
+      }
+    }
   }
 
   if (

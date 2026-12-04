@@ -528,7 +528,7 @@ export function buildHeadMetadataForRoute(
     );
 
     const title = clampSocialText(translation.metaTitle, 60);
-    const description = clampSocialText(translation.metaDescription, 150);
+    const description = clampSocialText(translation.metaDescription, 155);
     const featuredPhoto = article.featuredPhoto?.src
       ? article.featuredPhoto
       : null;

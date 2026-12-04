@@ -107,12 +107,33 @@ export const AdminApp: React.FC = () => {
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const avatarMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
 
   const [theme, setTheme] = useState<AdminTheme>(() => resolveInitialAdminTheme());
 
   useEffect(() => {
     applyAdminThemeToDocument(theme, document, window.localStorage, false);
   }, [theme]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const headerEl = headerRef.current;
+    if (!headerEl) return;
+    const updateHeaderHeight = () => {
+      const h = Math.round(headerEl.getBoundingClientRect().height);
+      if (h > 0) {
+        document.documentElement.style.setProperty('--admin-header-height', `${h}px`);
+      }
+    };
+    updateHeaderHeight();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', updateHeaderHeight);
+      return () => window.removeEventListener('resize', updateHeaderHeight);
+    }
+    const observer = new ResizeObserver(updateHeaderHeight);
+    observer.observe(headerEl);
+    return () => observer.disconnect();
+  }, [authenticated, activeTab]);
 
   useEffect(() => {
     if (
@@ -414,12 +435,23 @@ export const AdminApp: React.FC = () => {
   const isCurrentTabAuthorized = isTabAuthorizedForUser(activeTab, user);
   const fallbackTab = normalizeLegacyAdminTab(getFirstAuthorizedTabForUser(user)).tab;
   const userInitials = getUserInitials(user);
+  const isWideBlogLayout = activeTab === 'blog';
+  const shellWidthClass = isWideBlogLayout
+    ? 'max-w-[1800px] mx-auto px-4 lg:px-8'
+    : 'max-w-6xl mx-auto px-3 sm:px-6';
+  const navWidthClass = isWideBlogLayout
+    ? 'max-w-[1800px] mx-auto px-4 lg:px-8'
+    : 'max-w-6xl mx-auto px-2 sm:px-6';
 
   return (
     <div className="admin-shell min-h-screen bg-admin-bg text-admin-text flex flex-col transition-colors duration-150">
       {/* Top Bar */}
-      <header className="border-b border-admin-border bg-admin-surface/95 sticky top-0 z-30 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-4">
+      <header
+        ref={headerRef}
+        data-layout-width={isWideBlogLayout ? 'wide' : 'standard'}
+        className="border-b border-admin-border bg-admin-surface/95 sticky top-0 z-30 backdrop-blur-md"
+      >
+        <div className={`${shellWidthClass} h-14 flex items-center justify-between gap-2 sm:gap-4`}>
           {/* Brand */}
           <div className="flex items-center gap-2.5 min-w-0">
             <VidnexLogoMark className="w-8 h-8 rounded-lg shrink-0" />
@@ -533,7 +565,7 @@ export const AdminApp: React.FC = () => {
         {/* 6 Primary Navigation Tabs */}
         <nav
           aria-label="Navigation administration"
-          className="max-w-6xl mx-auto px-2 sm:px-6 flex items-center gap-1 overflow-x-auto pb-2 no-scrollbar"
+          className={`${navWidthClass} flex items-center gap-1 overflow-x-auto pb-2 no-scrollbar`}
         >
           {authorizedTabs.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -560,7 +592,10 @@ export const AdminApp: React.FC = () => {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 py-6">
+      <main
+        data-layout-width={isWideBlogLayout ? 'wide' : 'standard'}
+        className={`flex-1 w-full ${shellWidthClass} py-6`}
+      >
         {!isCurrentTabAuthorized ? (
           <div
             data-testid="admin-access-denied"

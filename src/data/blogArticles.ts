@@ -8,7 +8,7 @@
  * 3. Draft articles (`status: 'draft'`) and draft translations (`translationStatus: 'draft'`)
  *    are strictly excluded from public routing, static pre-rendering, sitemap.xml, and hreflang clusters.
  * 4. Every published translation has a unique localized slug, native search-intent keywords,
- *    metaTitle <= 60 chars, and metaDescription between 90 and 150 chars.
+ *    metaTitle <= 60 chars, and metaDescription between 120 and 155 chars.
  */
 
 import type { PlatformPageKey, SupportedLocale } from '../i18n/config.ts';

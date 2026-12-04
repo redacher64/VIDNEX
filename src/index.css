@@ -48,6 +48,12 @@
     font-size: 16px;
   }
 
+  /* Preserve position: sticky (header, blog live preview, sticky action bar) inside /admin */
+  html[data-admin-theme],
+  html[data-admin-theme] body {
+    overflow-x: clip;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: #fffaf5;

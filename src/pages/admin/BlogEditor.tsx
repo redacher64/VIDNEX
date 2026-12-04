@@ -11,6 +11,8 @@ import { uploadBlogPhotoFile } from '../../utils/blogImageUpload';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   Eye,
   ImageIcon,
@@ -21,6 +23,7 @@ import {
   Trash2,
   Upload,
 } from './AdminIcons';
+import { AutoGrowTextarea } from './AutoGrowTextarea';
 import type { AdminUserProfile } from './Login';
 import {
   ALL_BLOG_TOOL_OPTIONS,
@@ -33,9 +36,17 @@ import {
   canWriteBlogArticle,
   countBlogWords,
   createEmptyBlogEditorState,
+  evaluateBlogEditorSeoQuality,
+  getEditorFieldElementId,
+  resolveInternalLinkDisplay,
   resolveToolRouteForLocale,
   slugifyBlogIdentifier,
 } from './blogAdminLogic';
+import {
+  BLOG_META_DESCRIPTION_MAX_LENGTH,
+  BLOG_META_DESCRIPTION_MIN_LENGTH,
+  BLOG_META_TITLE_MAX_LENGTH,
+} from '../../utils/blogValidation';
 
 interface BlogEditorProps {
   user: AdminUserProfile;
@@ -76,15 +87,16 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
       setIdManuallyEdited(initialState.mode === 'edit');
       setSlugManuallyEdited(initialState.mode === 'edit');
       setServerError(null);
-      setAttemptedSubmit(false);
+      setConfirmConvertLinkIdx(null);
     }
   }, [initialState]);
 
   const [showPreview, setShowPreview] = useState(true);
   const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
   const [submitting, setSubmitting] = useState(false);
-  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [errorsDrawerOpen, setErrorsDrawerOpen] = useState(true);
+  const [confirmConvertLinkIdx, setConfirmConvertLinkIdx] = useState<number | null>(null);
 
   // Featured photo upload state
   const [featuredFile, setFeaturedFile] = useState<File | null>(null);
@@ -139,10 +151,32 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
     [form]
   );
 
+  const seoQuality = useMemo(
+    () => evaluateBlogEditorSeoQuality(form),
+    [form]
+  );
+
   const resolvedToolRoute = useMemo(
     () => resolveToolRouteForLocale(form.toolKey, form.locale),
     [form.toolKey, form.locale]
   );
+
+  const scrollToEditorField = (field: string) => {
+    if (mobilePane === 'preview') {
+      setMobilePane('edit');
+    }
+    const targetId = getEditorFieldElementId(field);
+    const el = document.getElementById(targetId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      el instanceof HTMLSelectElement
+    ) {
+      el.focus({ preventScroll: true });
+    }
+  };
 
   const updateField = <K extends keyof BlogFullEditorFormState>(
     key: K,
@@ -340,7 +374,6 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAttemptedSubmit(true);
     setServerError(null);
 
     if (!canWrite) {
@@ -351,10 +384,14 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
     }
 
     if (!saveCheck.valid) {
+      setErrorsDrawerOpen(true);
       setServerError(
         saveCheck.errors[0]?.message ||
           'Veuillez corriger les champs signalés avant d’enregistrer.'
       );
+      if (saveCheck.errors[0]?.field) {
+        scrollToEditorField(saveCheck.errors[0].field);
+      }
       return;
     }
 
@@ -509,6 +546,152 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
         </div>
       </div>
 
+      {/* Panneau Qualité SEO (informatif, non bloquant) */}
+      <div
+        data-testid="admin-blog-seo-quality"
+        aria-label="Qualité SEO de l’article"
+        className="rounded-lg border border-admin-border bg-admin-muted/40 p-3.5 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-display font-bold text-admin-text">
+              Qualité SEO
+            </span>
+            <span className="text-[11px] text-admin-text-muted">
+              Indicatif · non bloquant
+            </span>
+          </div>
+          <span className="font-mono text-[11px] tabular-nums text-admin-text-secondary">
+            {seoQuality.passedCount}/{seoQuality.totalChecks} critères atteints
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+          <button
+            type="button"
+            onClick={() => scrollToEditorField('body_markdown')}
+            data-testid="seo-quality-words"
+            className="text-left rounded-md border border-admin-border bg-admin-surface hover:bg-admin-hover px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] text-admin-text-muted">
+              <span>Mots</span>
+              <span
+                className={`font-semibold ${
+                  seoQuality.wordsOk
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {seoQuality.wordsOk ? 'OK' : 'Cible ≥ 1 200'}
+              </span>
+            </div>
+            <div className="font-mono text-xs font-semibold text-admin-text tabular-nums mt-0.5">
+              {seoQuality.wordCount.toLocaleString('fr-FR')} / 1 200
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => scrollToEditorField('quickAnswer')}
+            data-testid="seo-quality-quick-answer"
+            className="text-left rounded-md border border-admin-border bg-admin-surface hover:bg-admin-hover px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] text-admin-text-muted">
+              <span>Réponse rapide</span>
+              <span
+                className={`font-semibold ${
+                  seoQuality.quickAnswerOk
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {seoQuality.quickAnswerOk ? 'OK' : '40–60 mots'}
+              </span>
+            </div>
+            <div className="font-mono text-xs font-semibold text-admin-text tabular-nums mt-0.5">
+              {seoQuality.quickAnswerWords} mots
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => scrollToEditorField('faq')}
+            data-testid="seo-quality-faq"
+            className="text-left rounded-md border border-admin-border bg-admin-surface hover:bg-admin-hover px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] text-admin-text-muted">
+              <span>FAQ</span>
+              <span
+                className={`font-semibold ${
+                  seoQuality.faqOk
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {seoQuality.faqOk ? 'OK' : '4–5 · 40–60m'}
+              </span>
+            </div>
+            <div className="font-mono text-xs font-semibold text-admin-text tabular-nums mt-0.5">
+              {seoQuality.faqCount} Q/R ({seoQuality.faqValidCount} ok)
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => scrollToEditorField('featuredPhoto')}
+            data-testid="seo-quality-photo"
+            className="text-left rounded-md border border-admin-border bg-admin-surface hover:bg-admin-hover px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] text-admin-text-muted">
+              <span>Photo + alt</span>
+              <span
+                className={`font-semibold ${
+                  seoQuality.photoOk
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {seoQuality.photoOk ? 'OK' : 'Manquant'}
+              </span>
+            </div>
+            <div className="text-xs font-semibold text-admin-text mt-0.5 truncate">
+              {seoQuality.photoOk
+                ? 'Photo et alt OK'
+                : seoQuality.hasPhoto
+                  ? `Alt ${form.locale.toUpperCase()} requis`
+                  : 'Schéma SVG actif'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              scrollToEditorField(
+                seoQuality.metaTitleOk ? 'metaDescription' : 'metaTitle'
+              )
+            }
+            data-testid="seo-quality-meta"
+            className="text-left rounded-md border border-admin-border bg-admin-surface hover:bg-admin-hover px-3 py-2 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] text-admin-text-muted">
+              <span>Meta</span>
+              <span
+                className={`font-semibold ${
+                  seoQuality.metaOk
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {seoQuality.metaOk ? 'OK' : 'KO'}
+              </span>
+            </div>
+            <div className="font-mono text-xs font-semibold text-admin-text tabular-nums mt-0.5">
+              T {seoQuality.metaTitleLen}/{BLOG_META_TITLE_MAX_LENGTH} · D {seoQuality.metaDescLen}/{BLOG_META_DESCRIPTION_MAX_LENGTH}
+            </div>
+          </button>
+        </div>
+      </div>
+
       {serverError && (
         <div
           role="alert"
@@ -520,18 +703,19 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
         </div>
       )}
 
-      {/* Layout responsive : formulaire à gauche, aperçu temps réel BlogArticleView à droite */}
+      {/* Layout responsive : formulaire (~55%) à gauche, aperçu sticky (~45%) à droite */}
       <div
-        className={`grid grid-cols-1 gap-6 ${
-          showPreview ? 'xl:grid-cols-12' : ''
+        data-testid="admin-blog-editor-grid"
+        className={`grid grid-cols-1 gap-6 xl:items-start ${
+          showPreview ? 'xl:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]' : ''
         }`}
       >
         <form
           onSubmit={handleSubmit}
           noValidate
-          className={`space-y-5 ${
-            showPreview ? 'xl:col-span-7' : ''
-          } ${mobilePane === 'preview' ? 'hidden xl:block' : 'block'}`}
+          className={`space-y-5 min-w-0 ${
+            mobilePane === 'preview' ? 'hidden xl:block' : 'block'
+          }`}
         >
           {/* Ligne 1 : Titre H1 & Langue (10 langues) */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
@@ -917,25 +1101,26 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
                   htmlFor="admin-blog-editor-meta-desc"
                   className="font-semibold text-admin-text"
                 >
-                  Meta Description SEO (90 à 150 car.) *
+                  Meta Description SEO ({BLOG_META_DESCRIPTION_MIN_LENGTH} à {BLOG_META_DESCRIPTION_MAX_LENGTH} car.) *
                 </label>
                 <span
                   className={`font-mono tabular-nums ${
-                    metaDescLen >= 90 && metaDescLen <= 150
+                    metaDescLen >= BLOG_META_DESCRIPTION_MIN_LENGTH &&
+                    metaDescLen <= BLOG_META_DESCRIPTION_MAX_LENGTH
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-amber-600 dark:text-amber-400'
                   }`}
                 >
-                  {metaDescLen} / 150
+                  {metaDescLen} / {BLOG_META_DESCRIPTION_MAX_LENGTH}
                 </span>
               </div>
-              <textarea
+              <AutoGrowTextarea
                 id="admin-blog-editor-meta-desc"
-                rows={3}
+                minRows={4}
                 required
                 value={form.metaDescription}
                 onChange={(e) => updateField('metaDescription', e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text"
+                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
               />
             </div>
 
@@ -946,13 +1131,13 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
               >
                 Extrait / Chapeau (<span className="font-mono">excerpt</span>) *
               </label>
-              <textarea
+              <AutoGrowTextarea
                 id="admin-blog-editor-excerpt"
-                rows={3}
+                minRows={4}
                 required
                 value={form.excerpt}
                 onChange={(e) => updateField('excerpt', e.target.value)}
-                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text"
+                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
               />
             </div>
           </div>
@@ -979,13 +1164,13 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
                   {quickAnswerWords} mots
                 </span>
               </div>
-              <textarea
+              <AutoGrowTextarea
                 id="admin-blog-editor-quick-answer"
-                rows={3}
+                minRows={4}
                 value={form.quickAnswer}
                 onChange={(e) => updateField('quickAnswer', e.target.value)}
                 placeholder="Résumé direct en 40 à 60 mots pour les extraits optimisés…"
-                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text"
+                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
               />
             </div>
 
@@ -996,13 +1181,13 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
               >
                 Introduction (paragraphes séparés par ligne vide)
               </label>
-              <textarea
+              <AutoGrowTextarea
                 id="admin-blog-editor-intro"
-                rows={3}
+                minRows={5}
                 value={form.introductionText}
                 onChange={(e) => updateField('introductionText', e.target.value)}
                 placeholder="Premier paragraphe d’introduction…&#10;&#10;Second paragraphe de contexte…"
-                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text"
+                className="w-full px-3.5 py-2 rounded-lg bg-admin-muted border border-admin-border-strong text-xs text-admin-text leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
               />
             </div>
           </div>
@@ -1144,10 +1329,11 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
               </div>
             )}
 
-            <textarea
+            <AutoGrowTextarea
               ref={bodyTextareaRef}
               id="admin-blog-editor-body"
-              rows={11}
+              minRows={24}
+              allowManualResize
               required
               value={form.bodyMarkdown}
               onChange={(e) => updateField('bodyMarkdown', e.target.value)}
@@ -1156,7 +1342,10 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
           </div>
 
           {/* FAQ (4-5 Q/A, 40-60 mots) */}
-          <div className="rounded-lg border border-admin-border p-4 space-y-3">
+          <div
+            id="admin-blog-editor-faq"
+            className="rounded-lg border border-admin-border p-4 space-y-3"
+          >
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-display text-xs font-bold text-admin-text">
                 FAQ ({form.faq.length} question{form.faq.length > 1 ? 's' : ''} · cible 4–5 Q/R de 40–60 mots)
@@ -1225,8 +1414,8 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
                         placeholder="Question fréquente…"
                         className="w-full px-3 py-1.5 rounded-md bg-admin-surface border border-admin-border-strong text-xs text-admin-text"
                       />
-                      <textarea
-                        rows={2}
+                      <AutoGrowTextarea
+                        minRows={4}
                         value={item.answer}
                         onChange={(e) => {
                           const next = [...form.faq];
@@ -1234,7 +1423,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
                           updateField('faq', next);
                         }}
                         placeholder="Réponse concise (40 à 60 mots)…"
-                        className="w-full px-3 py-1.5 rounded-md bg-admin-surface border border-admin-border-strong text-xs text-admin-text"
+                        className="w-full px-3 py-1.5 rounded-md bg-admin-surface border border-admin-border-strong text-xs text-admin-text leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
                       />
                     </div>
                   );
@@ -1269,60 +1458,158 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
                   <span>Lien</span>
                 </button>
               </div>
-              {form.internalLinks.map((link, idx) => (
-                <div
-                  key={idx}
-                  className="rounded-md border border-admin-border bg-admin-muted/40 p-2.5 space-y-1.5"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={link.label}
-                      onChange={(e) => {
-                        const next = [...form.internalLinks];
-                        next[idx] = { ...next[idx], label: e.target.value };
-                        updateField('internalLinks', next);
-                      }}
-                      placeholder="Libellé du lien"
-                      className="flex-1 px-2.5 py-1 rounded bg-admin-surface border border-admin-border-strong text-xs text-admin-text"
-                    />
-                    <button
-                      type="button"
-                      aria-label={`Supprimer le lien interne ${idx + 1}`}
-                      onClick={() =>
-                        updateField(
-                          'internalLinks',
-                          form.internalLinks.filter((_, i) => i !== idx)
-                        )
-                      }
-                      className="text-red-600 dark:text-red-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+              {form.internalLinks.map((link, idx) => {
+                const resolvedLink = resolveInternalLinkDisplay(
+                  link,
+                  form.locale,
+                  existingArticles
+                );
+                const isConfirmingConvert = confirmConvertLinkIdx === idx;
+
+                return (
+                  <div
+                    key={idx}
+                    data-testid={`internal-link-row-${idx}`}
+                    className="rounded-md border border-admin-border bg-admin-muted/40 p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={link.label}
+                        onChange={(e) => {
+                          const next = [...form.internalLinks];
+                          next[idx] = { ...next[idx], label: e.target.value };
+                          updateField('internalLinks', next);
+                        }}
+                        placeholder="Libellé du lien"
+                        className="flex-1 px-2.5 py-1 rounded bg-admin-surface border border-admin-border-strong text-xs text-admin-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Supprimer le lien interne ${idx + 1}`}
+                        onClick={() => {
+                          if (confirmConvertLinkIdx === idx) {
+                            setConfirmConvertLinkIdx(null);
+                          }
+                          updateField(
+                            'internalLinks',
+                            form.internalLinks.filter((_, i) => i !== idx)
+                          );
+                        }}
+                        className="text-red-600 dark:text-red-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {resolvedLink.isByArticleId ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+                          <span className="text-admin-text-secondary inline-flex items-center gap-1 font-medium min-w-0">
+                            <Lock className="w-3 h-3 text-admin-accent shrink-0" />
+                            <span className="whitespace-nowrap shrink-0">lien par identifiant</span>
+                            <span
+                              title={resolvedLink.targetArticleId || undefined}
+                              className="font-mono text-admin-text-muted truncate"
+                            >
+                              ({resolvedLink.targetArticleId})
+                            </span>
+                          </span>
+                          {!isConfirmingConvert && (
+                            <button
+                              type="button"
+                              data-testid={`internal-link-convert-btn-${idx}`}
+                              onClick={() => setConfirmConvertLinkIdx(idx)}
+                              className="text-[11px] font-medium text-admin-accent hover:underline cursor-pointer shrink-0"
+                            >
+                              Modifier
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          readOnly
+                          aria-readonly="true"
+                          data-testid={`internal-link-resolved-${idx}`}
+                          value={resolvedLink.resolvedPath}
+                          className="w-full px-2.5 py-1 rounded bg-admin-muted border border-admin-border text-xs font-mono text-admin-text-secondary cursor-default"
+                        />
+                        {!resolvedLink.targetLocaleMatched && (
+                          <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                            Aucune traduction détectée en {form.locale.toUpperCase()} — repli vers {resolvedLink.resolvedPath}.
+                          </p>
+                        )}
+                        {isConfirmingConvert && (
+                          <div
+                            role="region"
+                            aria-label="Confirmation de conversion en lien manuel"
+                            data-testid={`internal-link-convert-confirm-box-${idx}`}
+                            className="rounded border border-amber-400/70 dark:border-amber-600/60 bg-amber-50 dark:bg-amber-950/30 p-2 space-y-2 text-[11px] text-amber-900 dark:text-amber-200"
+                          >
+                            <p>
+                              Convertir ce lien par identifiant en lien manuel ? Il ne suivra plus automatiquement le slug de chaque langue.
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                data-testid={`internal-link-convert-confirm-${idx}`}
+                                onClick={() => {
+                                  const next = [...form.internalLinks];
+                                  next[idx] = {
+                                    ...next[idx],
+                                    route: resolvedLink.resolvedPath,
+                                    targetType: undefined,
+                                    platformKey: undefined,
+                                    targetArticleId: undefined,
+                                  };
+                                  updateField('internalLinks', next);
+                                  setConfirmConvertLinkIdx(null);
+                                }}
+                                className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+                              >
+                                Convertir en lien manuel
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`internal-link-convert-cancel-${idx}`}
+                                onClick={() => setConfirmConvertLinkIdx(null)}
+                                className="px-2 py-1 rounded bg-admin-surface border border-admin-border-strong text-admin-text cursor-pointer"
+                              >
+                                Annuler
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        value={resolvedLink.resolvedPath}
+                        onChange={(e) => {
+                          const next = [...form.internalLinks];
+                          next[idx] = {
+                            ...next[idx],
+                            route: e.target.value,
+                            targetType: undefined,
+                            platformKey: undefined,
+                            targetArticleId: undefined,
+                          };
+                          updateField('internalLinks', next);
+                        }}
+                        placeholder="/fr/blog/..."
+                        className="w-full px-2.5 py-1 rounded bg-admin-surface border border-admin-border-strong text-xs font-mono text-admin-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+                      />
+                    )}
                   </div>
-                  <input
-                    type="text"
-                    value={link.route || (link.platformKey ? resolveToolRouteForLocale(link.platformKey as BlogToolKey, form.locale) : '')}
-                    onChange={(e) => {
-                      const next = [...form.internalLinks];
-                      next[idx] = {
-                        ...next[idx],
-                        route: e.target.value,
-                        targetType: undefined,
-                        platformKey: undefined,
-                        targetArticleId: undefined,
-                      };
-                      updateField('internalLinks', next);
-                    }}
-                    placeholder="/fr/blog/..."
-                    className="w-full px-2.5 py-1 rounded bg-admin-surface border border-admin-border-strong text-xs font-mono text-admin-text"
-                  />
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Sources externes HTTPS */}
-            <div className="rounded-lg border border-admin-border p-4 space-y-3">
+            <div
+              id="admin-blog-editor-sources"
+              className="rounded-lg border border-admin-border p-4 space-y-3"
+            >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="font-display text-xs font-bold text-admin-text">
                   Sources externes ({form.sources.length})
@@ -1401,78 +1688,113 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({
             </div>
           </div>
 
-          {/* État de validation SEO en direct */}
-          {(attemptedSubmit || form.title.trim().length > 0) && (
-            <div className="rounded-lg border border-admin-border p-3.5 space-y-2 text-xs">
-              {saveCheck.valid ? (
-                <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>
-                    Validation SEO, Markdown et photos conforme — prêt à enregistrer dans D1.
-                  </span>
-                </div>
-              ) : (
-                <div className="space-y-1 text-amber-600 dark:text-amber-400">
-                  <p className="font-semibold">
-                    Critères requis avant enregistrement (
-                    <span className="font-mono">{saveCheck.errors.length}</span>) :
-                  </p>
-                  <ul className="list-disc list-inside space-y-0.5 text-admin-text-secondary">
-                    {saveCheck.errors.map((err, i) => (
-                      <li key={`${err.code}-${i}`}>{err.message}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
+          {/* Barre d'action collante en bas de l'éditeur */}
+          <div
+            data-testid="admin-blog-editor-sticky-bar"
+            className="sticky bottom-0 z-20 rounded-lg border border-admin-border-strong bg-admin-surface/95 backdrop-blur-md p-3 shadow-md space-y-2.5"
+          >
+            {saveCheck.errors.length > 0 && errorsDrawerOpen && (
+              <ul
+                data-testid="admin-blog-editor-blocking-errors"
+                className="max-h-32 overflow-y-auto space-y-1 border-b border-admin-border pb-2.5"
+              >
+                {saveCheck.errors.map((err, i) => (
+                  <li key={`${err.code}-${i}`}>
+                    <button
+                      type="button"
+                      data-testid={`blocking-error-jump-${err.field}`}
+                      onClick={() => scrollToEditorField(err.field)}
+                      className="w-full text-left px-2 py-1 rounded text-xs text-amber-800 dark:text-amber-300 hover:bg-admin-hover transition-colors flex items-start gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <span className="underline-offset-2 hover:underline">
+                        {err.message}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-          {/* Boutons d'action */}
-          <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-admin-border">
-            <button
-              type="button"
-              onClick={onCancel}
-              className="px-4 py-2.5 rounded-md bg-admin-muted hover:bg-admin-hover border border-admin-border-strong text-xs text-admin-text cursor-pointer"
-            >
-              Annuler
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              data-testid="admin-blog-editor-submit"
-              className="px-5 py-2.5 rounded-md bg-admin-accent hover:opacity-90 text-white text-xs font-display font-semibold inline-flex items-center gap-2 shadow cursor-pointer disabled:opacity-50"
-            >
-              <Save className="w-4 h-4" />
-              <span>
-                {submitting
-                  ? 'Enregistrement dans D1…'
-                  : form.mode === 'edit'
-                    ? 'Enregistrer les modifications dans D1'
-                    : 'Enregistrer le brouillon dans D1'}
-              </span>
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs min-w-0">
+                {saveCheck.errors.length === 0 ? (
+                  <span
+                    data-testid="admin-blog-editor-error-count"
+                    className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>0 erreur bloquante · prêt à enregistrer</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="admin-blog-editor-error-count"
+                    aria-expanded={errorsDrawerOpen}
+                    onClick={() => setErrorsDrawerOpen((open) => !open)}
+                    className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400 hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent rounded"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span className="tabular-nums">
+                      {saveCheck.errors.length} erreur
+                      {saveCheck.errors.length > 1 ? 's' : ''} bloquante
+                      {saveCheck.errors.length > 1 ? 's' : ''}
+                    </span>
+                    {errorsDrawerOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="px-4 py-2 rounded-md bg-admin-muted hover:bg-admin-hover border border-admin-border-strong text-xs font-medium text-admin-text cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  data-testid="admin-blog-editor-submit"
+                  className="px-4 py-2 rounded-md bg-admin-accent hover:opacity-90 text-white text-xs font-display font-semibold inline-flex items-center gap-2 shadow cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-admin-accent"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>
+                    {submitting ? 'Enregistrement…' : 'Enregistrer'}
+                  </span>
+                </button>
+              </div>
+            </div>
           </div>
         </form>
 
-        {/* Aperçu en direct côte à côte avec le vrai composant BlogArticleView */}
+        {/* Aperçu en direct sticky côte à côte avec le vrai composant BlogArticleView */}
         {showPreview && (
           <aside
             aria-label="Aperçu en direct de l’article"
             data-testid="admin-blog-editor-live-preview"
-            className={`xl:col-span-5 border border-admin-border rounded-lg overflow-hidden bg-[#fffaf5] dark:bg-[#140e0a] text-[#1f130b] dark:text-[#fffaf5] ${
-              mobilePane === 'preview' ? 'block' : 'hidden xl:block'
+            className={`min-w-0 border border-admin-border rounded-lg overflow-hidden bg-[#fffaf5] dark:bg-[#140e0a] text-[#1f130b] dark:text-[#fffaf5] flex-col xl:sticky xl:top-[calc(var(--admin-header-height,96px)_+_8px)] xl:h-[calc(100vh_-_var(--admin-header-height,96px)_-_16px)] ${
+              mobilePane === 'preview' ? 'flex h-[78vh]' : 'hidden xl:flex'
             }`}
           >
-            <div className="px-4 py-2.5 bg-admin-surface border-b border-admin-border flex items-center justify-between text-xs text-admin-text-secondary">
+            <div className="shrink-0 px-4 py-2.5 bg-admin-surface border-b border-admin-border flex items-center justify-between text-xs text-admin-text-secondary">
               <span className="font-semibold text-admin-text inline-flex items-center gap-1.5">
                 <Eye className="w-3.5 h-3.5 text-admin-accent" />
                 <span>Aperçu en direct</span>
               </span>
-              <span className="font-mono text-[11px] truncate max-w-[220px]">
+              <span className="font-mono text-[11px] truncate max-w-[260px]">
                 {previewResolved.canonicalPath}
               </span>
             </div>
-            <div className="max-h-[78vh] overflow-y-auto">
+            <div
+              data-testid="admin-blog-editor-preview-scroll"
+              className="flex-1 min-h-0 overflow-y-auto"
+            >
               <BlogArticleView
                 locale={form.locale}
                 blogSlug={form.slug || 'apercu'}

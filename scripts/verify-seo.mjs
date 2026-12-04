@@ -253,7 +253,7 @@ function main() {
     fail('dist/ directory not found.');
   }
 
-  // Shared blog validation (slug format, no year in slug, unique per locale, metaTitle <= 60, metaDescription 90-150, no H1/raw HTML in body)
+  // Shared blog validation (slug format, no year in slug, unique per locale, metaTitle <= 60, metaDescription 120-155, no H1/raw HTML in body)
   const blogValidation = validateStaticBlogRepository(BLOG_ARTICLES);
   if (!blogValidation.valid) {
     fail(`Blog validation failed:\n  - ${blogValidation.errors.join('\n  - ')}`);
@@ -867,6 +867,12 @@ function main() {
       const trObj = artObj ? artObj.translations[route.locale] : null;
       if (!artObj || !trObj) {
         fail(`Blog article ${route.path}: unable to resolve article/translation in repository`);
+      }
+      const renderedBlogDescLen = [...decodeHtmlEntities(desc)].length;
+      if (renderedBlogDescLen < 120 || renderedBlogDescLen > 155) {
+        fail(
+          `Blog article ${route.path}: <meta name="description"> length is ${renderedBlogDescLen} (must be 120..155 chars)`
+        );
       }
       const effectivePublishedAt = trObj.publishedAt || artObj.publishedAt;
       const effectiveUpdatedAt = trObj.updatedAt || artObj.updatedAt;

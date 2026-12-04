@@ -10,6 +10,8 @@ import {
   setDynamicBlogData,
 } from '../src/data/blogArticles.ts';
 import {
+  BLOG_META_DESCRIPTION_MAX_LENGTH,
+  BLOG_META_DESCRIPTION_MIN_LENGTH,
   isValidSameOriginBlogImageSrc,
   parseRestrictedBlogMarkdown,
   sectionsToRestrictedMarkdown,
@@ -27,7 +29,11 @@ import {
   buildUnifiedAdminBlogArticles,
   canEditSpecificBlogArticle,
   computePerLocaleBlogStats,
+  createEmptyBlogEditorState,
+  evaluateBlogEditorSeoQuality,
   filterAdminBlogArticles,
+  getEditorFieldElementId,
+  resolveInternalLinkDisplay,
   resolveToolRouteForLocale,
 } from '../src/pages/admin/blogAdminLogic.ts';
 import {
@@ -603,3 +609,181 @@ test('Admin blog logic: 10-locale stats, tool routing across locales, trashed fi
   assert.equal(canEditSpecificBlogArticle(aliceWriter, staticArticle), false);
   assert.equal(canEditSpecificBlogArticle(editorAll, staticArticle), true);
 });
+
+test('Blog editor ergonomics: metaDescription 120-155 alignment, internal link ID resolution, SEO quality panel, and field scroll mapping', () => {
+  // 1. Meta description boundary validation (120..155 chars)
+  assert.equal(BLOG_META_DESCRIPTION_MIN_LENGTH, 120);
+  assert.equal(BLOG_META_DESCRIPTION_MAX_LENGTH, 155);
+
+  const baseInput = {
+    locale: 'fr',
+    slug: 'guide-meta-description-test',
+    title: 'Guide complet sur les meta descriptions',
+    excerpt: 'Résumé court pour vérifier les bornes de meta description.',
+    metaTitle: 'Guide meta description VIDNEX',
+    bodyMarkdown:
+      '## Pourquoi calibrer la meta description\n\nContenu éditorial de test suffisamment détaillé pour valider le corps de l’article.',
+  };
+
+  const makeDesc = (len: number) => 'a'.repeat(len);
+  const res119 = validateBlogTranslationInput({ ...baseInput, metaDescription: makeDesc(119) });
+  assert.equal(res119.valid, false);
+  assert.ok(
+    res119.errors.some((e) => e.field === 'metaDescription' && e.code === 'META_DESCRIPTION_LENGTH_INVALID')
+  );
+
+  const res120 = validateBlogTranslationInput({ ...baseInput, metaDescription: makeDesc(120) });
+  assert.equal(res120.valid, true);
+
+  const res155 = validateBlogTranslationInput({ ...baseInput, metaDescription: makeDesc(155) });
+  assert.equal(res155.valid, true);
+
+  const res156 = validateBlogTranslationInput({ ...baseInput, metaDescription: makeDesc(156) });
+  assert.equal(res156.valid, false);
+  assert.ok(
+    res156.errors.some((e) => e.field === 'metaDescription' && e.code === 'META_DESCRIPTION_LENGTH_INVALID')
+  );
+
+  // Every static blog article translation must be within 120..155 chars
+  for (const article of BLOG_ARTICLES) {
+    for (const [loc, tr] of Object.entries(article.translations)) {
+      if (!tr) continue;
+      const len = [...tr.metaDescription.trim()].length;
+      assert.ok(
+        len >= 120 && len <= 155,
+        `Static article ${article.id} (${loc}) metaDescription length ${len} outside [120, 155]`
+      );
+    }
+  }
+
+  // 2. Internal links by article ID resolution
+  const sampleStaticArticle = BLOG_ARTICLES.find((a) => a.translations.fr && a.translations.en);
+  assert.ok(sampleStaticArticle, 'Expected a static article with both FR and EN translations');
+
+  const idLinkFr = resolveInternalLinkDisplay(
+    { label: 'Guide lié', targetType: 'blog_article', targetArticleId: sampleStaticArticle.id },
+    'fr'
+  );
+  assert.equal(idLinkFr.isByArticleId, true);
+  assert.equal(idLinkFr.targetArticleFound, true);
+  assert.equal(idLinkFr.targetLocaleMatched, true);
+  assert.equal(idLinkFr.resolvedPath, `/fr/blog/${sampleStaticArticle.translations.fr!.localizedSlug}`);
+
+  const idLinkEn = resolveInternalLinkDisplay(
+    { label: 'Related guide', targetType: 'blog_article', targetArticleId: sampleStaticArticle.id },
+    'en'
+  );
+  assert.equal(idLinkEn.isByArticleId, true);
+  assert.equal(idLinkEn.resolvedPath, `/en/blog/${sampleStaticArticle.translations.en!.localizedSlug}`);
+
+  // D1 override slug takes precedence when passed in existingArticles
+  const idLinkD1Override = resolveInternalLinkDisplay(
+    { label: 'Override', targetType: 'blog_article', targetArticleId: sampleStaticArticle.id },
+    'fr',
+    [
+      {
+        id: sampleStaticArticle.id,
+        category: sampleStaticArticle.category,
+        status: 'published',
+        publishedAt: '2026-01-01',
+        updatedAt: '2026-01-02',
+        authorName: 'VIDNEX',
+        inD1: true,
+        translations: [
+          {
+            locale: 'fr',
+            slug: 'slug-d1-personnalise',
+            title: 'Titre D1',
+            status: 'published',
+            readingTimeMinutes: 5,
+          },
+        ],
+      },
+    ]
+  );
+  assert.equal(idLinkD1Override.resolvedPath, '/fr/blog/slug-d1-personnalise');
+
+  // Missing target falls back gracefully
+  const idLinkMissing = resolveInternalLinkDisplay(
+    { label: 'Absent', targetType: 'blog_article', targetArticleId: 'non-existent-article-id' },
+    'fr'
+  );
+  assert.equal(idLinkMissing.isByArticleId, true);
+  assert.equal(idLinkMissing.targetArticleFound, false);
+  assert.equal(idLinkMissing.targetLocaleMatched, false);
+  assert.equal(idLinkMissing.resolvedPath, '/fr/blog');
+
+  // Manual route link is NOT marked as by-article-id
+  const manualLink = resolveInternalLinkDisplay(
+    { label: 'Lien manuel', route: '/fr/blog/custom-path' },
+    'fr'
+  );
+  assert.equal(manualLink.isByArticleId, false);
+  assert.equal(manualLink.targetArticleId, null);
+  assert.equal(manualLink.resolvedPath, '/fr/blog/custom-path');
+
+  // 3. Informative non-blocking SEO quality evaluation
+  const repeatWords = (n: number) => Array.from({ length: n }, (_, i) => `mot${i + 1}`).join(' ');
+
+  const minimalValidForm = createEmptyBlogEditorState('fr');
+  minimalValidForm.articleId = 'test-seo-quality';
+  minimalValidForm.slug = 'test-seo-quality';
+  minimalValidForm.title = 'Article court mais valide';
+  minimalValidForm.excerpt = 'Extrait court pour vérifier que le panneau Qualité SEO est purement informatif.';
+  minimalValidForm.metaTitle = 'Article court mais valide | VIDNEX';
+  minimalValidForm.metaDescription =
+    'Une meta description proprement calibrée entre cent vingt et cent cinquante cinq caractères pour valider la sauvegarde sans erreur bloquante.';
+  minimalValidForm.bodyMarkdown = '## Section 1\n\nUn court paragraphe de démonstration pour le test.';
+
+  const minimalSave = buildFullArticleSavePayload(minimalValidForm);
+  assert.equal(minimalSave.valid, true, 'Informative SEO gaps must not block saving');
+
+  const minimalSeo = evaluateBlogEditorSeoQuality(minimalValidForm);
+  assert.equal(minimalSeo.wordsOk, false);
+  assert.equal(minimalSeo.quickAnswerOk, false);
+  assert.equal(minimalSeo.faqOk, false);
+  assert.equal(minimalSeo.photoOk, false);
+  assert.equal(minimalSeo.metaOk, true);
+  assert.equal(minimalSeo.passedCount, 1);
+  assert.equal(minimalSeo.totalChecks, 5);
+
+  const fullSeoForm = {
+    ...minimalValidForm,
+    quickAnswer: repeatWords(48),
+    bodyMarkdown: `## Section complète\n\n${repeatWords(1050)}`,
+    faq: [
+      { question: 'Question 1 ?', answer: repeatWords(45) },
+      { question: 'Question 2 ?', answer: repeatWords(50) },
+      { question: 'Question 3 ?', answer: repeatWords(55) },
+      { question: 'Question 4 ?', answer: repeatWords(42) },
+    ],
+    featuredPhoto: {
+      src: '/blog/demo.webp',
+      width: 1200,
+      height: 630,
+      alt: { fr: 'Photo illustrant le guide VIDNEX' },
+    },
+  };
+  const fullSeo = evaluateBlogEditorSeoQuality(fullSeoForm);
+  assert.equal(fullSeo.wordsOk, true);
+  assert.equal(fullSeo.quickAnswerOk, true);
+  assert.equal(fullSeo.faqCount, 4);
+  assert.equal(fullSeo.faqValidCount, 4);
+  assert.equal(fullSeo.faqOk, true);
+  assert.equal(fullSeo.photoOk, true);
+  assert.equal(fullSeo.metaOk, true);
+  assert.equal(fullSeo.passedCount, 5);
+
+  // 4. Validation field to DOM element ID mapping for clickable blocking errors
+  assert.equal(getEditorFieldElementId('id'), 'admin-blog-editor-id');
+  assert.equal(getEditorFieldElementId('slug'), 'admin-blog-editor-slug');
+  assert.equal(getEditorFieldElementId('title'), 'admin-blog-editor-title');
+  assert.equal(getEditorFieldElementId('metaTitle'), 'admin-blog-editor-meta-title');
+  assert.equal(getEditorFieldElementId('metaDescription'), 'admin-blog-editor-meta-desc');
+  assert.equal(getEditorFieldElementId('excerpt'), 'admin-blog-editor-excerpt');
+  assert.equal(getEditorFieldElementId('body_markdown'), 'admin-blog-editor-body');
+  assert.equal(getEditorFieldElementId('featuredPhoto'), 'admin-blog-featured-alt');
+  assert.equal(getEditorFieldElementId('faq'), 'admin-blog-editor-faq');
+  assert.equal(getEditorFieldElementId('sources'), 'admin-blog-editor-sources');
+});
+

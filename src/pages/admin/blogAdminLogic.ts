@@ -3,6 +3,7 @@ import {
   BLOG_AUTHORS,
   BLOG_HUB_LOCALES,
   getBlogArticlePath,
+  getBlogHomePath,
   type BlogArticle,
   type BlogCategoryId,
   type BlogCategoryKey,
@@ -23,6 +24,9 @@ import {
   type SupportedLocale,
 } from '../../i18n/config.ts';
 import {
+  BLOG_META_DESCRIPTION_MAX_LENGTH,
+  BLOG_META_DESCRIPTION_MIN_LENGTH,
+  BLOG_META_TITLE_MAX_LENGTH,
   parseRestrictedBlogMarkdown,
   sectionsToRestrictedMarkdown,
   validateBlogTranslationInput,
@@ -1074,5 +1078,232 @@ export function buildPreviewResolvedArticle(
     article,
     translation,
     canonicalPath: getBlogArticlePath(locale, slug),
+  };
+}
+
+/**
+ * Maps a validation error field name to the DOM element id in `BlogEditor`.
+ */
+export function getEditorFieldElementId(field: string): string {
+  switch (field) {
+    case 'id':
+      return 'admin-blog-editor-id';
+    case 'slug':
+      return 'admin-blog-editor-slug';
+    case 'title':
+      return 'admin-blog-editor-title';
+    case 'metaTitle':
+      return 'admin-blog-editor-meta-title';
+    case 'metaDescription':
+      return 'admin-blog-editor-meta-desc';
+    case 'excerpt':
+      return 'admin-blog-editor-excerpt';
+    case 'quickAnswer':
+      return 'admin-blog-editor-quick-answer';
+    case 'introduction':
+      return 'admin-blog-editor-intro';
+    case 'body_markdown':
+      return 'admin-blog-editor-body';
+    case 'featuredPhoto':
+      return 'admin-blog-featured-alt';
+    case 'faq':
+      return 'admin-blog-editor-faq';
+    case 'sources':
+      return 'admin-blog-editor-sources';
+    default:
+      return 'admin-blog-editor-title';
+  }
+}
+
+export interface ResolvedInternalLinkDisplay {
+  isByArticleId: boolean;
+  targetArticleId: string | null;
+  resolvedPath: string;
+  targetArticleFound: boolean;
+  targetLocaleMatched: boolean;
+}
+
+/**
+ * Resolves how an internal link should be displayed in the editor for the active locale,
+ * mirroring `BlogArticleView`'s resolution for `targetArticleId` links.
+ */
+export function resolveInternalLinkDisplay(
+  link: BlogInternalLink,
+  locale: BlogLocale,
+  existingArticles: readonly AdminBlogArticleItem[] = []
+): ResolvedInternalLinkDisplay {
+  const targetArticleId = (link.targetArticleId || '').trim();
+  const isByArticleId =
+    Boolean(targetArticleId) &&
+    (!link.targetType || link.targetType === 'blog_article');
+
+  if (isByArticleId) {
+    const unifiedMatch = existingArticles.find((a) => a.id === targetArticleId);
+    if (unifiedMatch) {
+      const localTr = unifiedMatch.translations.find((t) => t.locale === locale);
+      if (localTr && localTr.slug) {
+        return {
+          isByArticleId: true,
+          targetArticleId,
+          resolvedPath: getBlogArticlePath(locale, localTr.slug),
+          targetArticleFound: true,
+          targetLocaleMatched: true,
+        };
+      }
+    }
+
+    const staticMatch = BLOG_ARTICLES.find((a) => a.id === targetArticleId);
+    if (staticMatch) {
+      const localTr = staticMatch.translations[locale];
+      if (localTr && localTr.localizedSlug) {
+        return {
+          isByArticleId: true,
+          targetArticleId,
+          resolvedPath: getBlogArticlePath(locale, localTr.localizedSlug),
+          targetArticleFound: true,
+          targetLocaleMatched: true,
+        };
+      }
+      return {
+        isByArticleId: true,
+        targetArticleId,
+        resolvedPath: link.route || getBlogHomePath(locale),
+        targetArticleFound: true,
+        targetLocaleMatched: false,
+      };
+    }
+
+    return {
+      isByArticleId: true,
+      targetArticleId,
+      resolvedPath: link.route || getBlogHomePath(locale),
+      targetArticleFound: Boolean(unifiedMatch),
+      targetLocaleMatched: false,
+    };
+  }
+
+  if (link.targetType === 'home') {
+    return {
+      isByArticleId: false,
+      targetArticleId: null,
+      resolvedPath: getLocalizedPagePath(locale, 'home'),
+      targetArticleFound: false,
+      targetLocaleMatched: false,
+    };
+  }
+
+  if (link.targetType === 'platform' && link.platformKey) {
+    return {
+      isByArticleId: false,
+      targetArticleId: null,
+      resolvedPath: getLocalizedPagePath(locale, link.platformKey),
+      targetArticleFound: false,
+      targetLocaleMatched: false,
+    };
+  }
+
+  return {
+    isByArticleId: false,
+    targetArticleId: null,
+    resolvedPath: link.route || '',
+    targetArticleFound: false,
+    targetLocaleMatched: false,
+  };
+}
+
+export interface BlogEditorSeoQualityReport {
+  wordCount: number;
+  bodyWordCount: number;
+  wordsTarget: number;
+  wordsOk: boolean;
+  quickAnswerWords: number;
+  quickAnswerOk: boolean;
+  faqCount: number;
+  faqValidCount: number;
+  faqOk: boolean;
+  hasPhoto: boolean;
+  hasPhotoAltInLocale: boolean;
+  photoOk: boolean;
+  metaTitleLen: number;
+  metaTitleOk: boolean;
+  metaDescLen: number;
+  metaDescOk: boolean;
+  metaOk: boolean;
+  passedCount: number;
+  totalChecks: number;
+}
+
+/**
+ * Evaluates informative, non-blocking SEO quality signals for the Blog editor top panel.
+ */
+export function evaluateBlogEditorSeoQuality(
+  form: BlogFullEditorFormState
+): BlogEditorSeoQualityReport {
+  const parsed = parseRestrictedBlogMarkdown(form.bodyMarkdown || '');
+  const bodyWordCount = parsed.wordCount || 0;
+  const quickAnswerWords = countBlogWords(form.quickAnswer);
+  const introWords = countBlogWords(form.introductionText);
+  const takeawaysWords = countBlogWords(form.keyTakeawaysText);
+
+  const filledFaq = form.faq.filter(
+    (item) => item.question.trim().length > 0 && item.answer.trim().length > 0
+  );
+  const faqWords = filledFaq.reduce(
+    (sum, item) => sum + countBlogWords(item.question) + countBlogWords(item.answer),
+    0
+  );
+  const faqValidCount = filledFaq.filter((item) => {
+    const wc = countBlogWords(item.answer);
+    return wc >= 40 && wc <= 60;
+  }).length;
+
+  const wordCount =
+    bodyWordCount + quickAnswerWords + introWords + takeawaysWords + faqWords;
+  const wordsTarget = 1200;
+  const wordsOk = wordCount >= wordsTarget;
+
+  const quickAnswerOk = quickAnswerWords >= 40 && quickAnswerWords <= 60;
+  const faqCount = filledFaq.length;
+  const faqOk = faqCount >= 4 && faqCount <= 5 && faqValidCount === faqCount;
+
+  const hasPhoto = Boolean(form.featuredPhoto?.src);
+  const hasPhotoAltInLocale = Boolean(
+    form.featuredPhoto?.src &&
+      String(form.featuredPhoto.alt?.[form.locale] || '').trim().length > 0
+  );
+  const photoOk = hasPhoto && hasPhotoAltInLocale;
+
+  const metaTitleLen = [...form.metaTitle.trim()].length;
+  const metaTitleOk = metaTitleLen > 0 && metaTitleLen <= BLOG_META_TITLE_MAX_LENGTH;
+  const metaDescLen = [...form.metaDescription.trim()].length;
+  const metaDescOk =
+    metaDescLen >= BLOG_META_DESCRIPTION_MIN_LENGTH &&
+    metaDescLen <= BLOG_META_DESCRIPTION_MAX_LENGTH;
+  const metaOk = metaTitleOk && metaDescOk;
+
+  const passedCount = [wordsOk, quickAnswerOk, faqOk, photoOk, metaOk].filter(
+    Boolean
+  ).length;
+
+  return {
+    wordCount,
+    bodyWordCount,
+    wordsTarget,
+    wordsOk,
+    quickAnswerWords,
+    quickAnswerOk,
+    faqCount,
+    faqValidCount,
+    faqOk,
+    hasPhoto,
+    hasPhotoAltInLocale,
+    photoOk,
+    metaTitleLen,
+    metaTitleOk,
+    metaDescLen,
+    metaDescOk,
+    metaOk,
+    passedCount,
+    totalChecks: 5,
   };
 }

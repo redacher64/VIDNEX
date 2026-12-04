@@ -6,7 +6,7 @@
  * 2. Any URL (canonical, og:url, og:image, og:image:secure_url, twitter:image) is not an absolute https:// URL.
  * 3. og:url differs from <link rel="canonical">.
  * 4. The image file referenced by og:image is missing from dist/, is not 1200x630 px, or exceeds 300 KB.
- * 5. Any title exceeds 60 characters or any description is outside [90, 150] characters.
+ * 5. Any title exceeds 60 characters or any description is outside [120, 155] (blog articles) or [90, 155] characters.
  * 6. Two pages in the same language share the same title or description.
  * 7. og:locale is inconsistent with the page language (<html lang="...">).
  */
@@ -360,7 +360,7 @@ function main() {
       }
     }
 
-    // 5. Check title (<= 60 chars) and description (90..150 chars) lengths
+    // 5. Check title (<= 60 chars) and description (120..155 for blog articles, 90..155 otherwise)
     const ogTitleLen = [...ogTitle].length;
     const pageTitleLen = [...pageTitle].length;
     const ogDescLen = [...ogDesc].length;
@@ -371,9 +371,16 @@ function main() {
         `Route ${route.path}: title exceeds 60 chars (title=${pageTitleLen}, og:title=${ogTitleLen}): "${ogTitle}"`
       );
     }
-    if (ogDescLen < 90 || ogDescLen > 150 || metaDescLen < 90 || metaDescLen > 150) {
+    const minDescLen = route.pageKey === 'blog_article' ? 120 : 90;
+    const maxDescLen = 155;
+    if (
+      ogDescLen < minDescLen ||
+      ogDescLen > maxDescLen ||
+      metaDescLen < minDescLen ||
+      metaDescLen > maxDescLen
+    ) {
       fail(
-        `Route ${route.path}: description outside 90..150 chars (description=${metaDescLen}, og:description=${ogDescLen}): "${ogDesc}"`
+        `Route ${route.path}: description outside ${minDescLen}..${maxDescLen} chars (description=${metaDescLen}, og:description=${ogDescLen}): "${ogDesc}"`
       );
     }
 

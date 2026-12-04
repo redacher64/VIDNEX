@@ -14,6 +14,10 @@ import type {
   BlogTocItem,
 } from '../data/blogArticles.ts';
 
+export const BLOG_META_TITLE_MAX_LENGTH = 60;
+export const BLOG_META_DESCRIPTION_MIN_LENGTH = 120;
+export const BLOG_META_DESCRIPTION_MAX_LENGTH = 155;
+
 export interface ParsedMarkdownLink {
   label: string;
   href: string;
@@ -673,7 +677,7 @@ export interface ValidateBlogTranslationParams {
 /**
  * Validation commune utilisée par l'API `/api/admin/blog` et par le build (`verify-seo.mjs`).
  * - Erreurs bloquantes : format du slug, présence d'une année dans le slug, unicité du slug par langue,
- *   `metaTitle <= 60`, `metaDescription` 90..150, H1 dans le corps, HTML brut, lien externe non-HTTPS.
+ *   `metaTitle <= 60`, `metaDescription` 120..155, H1 dans le corps, HTML brut, lien externe non-HTTPS.
  * - Avertissements non bloquants : longueur du corps, FAQ et sources.
  */
 export function validateBlogTranslationInput(
@@ -738,21 +742,24 @@ export function validateBlogTranslationInput(
       field: 'metaTitle',
       message: 'Le metaTitle est obligatoire.',
     });
-  } else if (metaTitleLen > 60) {
+  } else if (metaTitleLen > BLOG_META_TITLE_MAX_LENGTH) {
     errors.push({
       code: 'META_TITLE_TOO_LONG',
       field: 'metaTitle',
-      message: `Le metaTitle dépasse 60 caractères (${metaTitleLen}/60).`,
+      message: `Le metaTitle dépasse ${BLOG_META_TITLE_MAX_LENGTH} caractères (${metaTitleLen}/${BLOG_META_TITLE_MAX_LENGTH}).`,
     });
   }
 
-  // 4. metaDescription entre 90 et 150 caractères
+  // 4. metaDescription entre 120 et 155 caractères
   const metaDescLen = [...metaDescription].length;
-  if (metaDescLen < 90 || metaDescLen > 150) {
+  if (
+    metaDescLen < BLOG_META_DESCRIPTION_MIN_LENGTH ||
+    metaDescLen > BLOG_META_DESCRIPTION_MAX_LENGTH
+  ) {
     errors.push({
       code: 'META_DESCRIPTION_LENGTH_INVALID',
       field: 'metaDescription',
-      message: `La metaDescription doit compter entre 90 et 150 caractères (actuellement ${metaDescLen}).`,
+      message: `La metaDescription doit compter entre ${BLOG_META_DESCRIPTION_MIN_LENGTH} et ${BLOG_META_DESCRIPTION_MAX_LENGTH} caractères (actuellement ${metaDescLen}).`,
     });
   }
 

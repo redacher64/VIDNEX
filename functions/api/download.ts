@@ -32,6 +32,8 @@ import {
 import { getSystemSettings } from '../_lib/settings.ts';
 import { checkD1DownloadRateLimit } from '../_lib/ratelimit.ts';
 import { incrementDailyMetrics, type MetricPlatform } from '../_lib/logger.ts';
+import { buildApiCorsHeaders } from '../_lib/cors.ts';
+import { verifySignedDownloadRequest } from '../_lib/downloadToken.ts';
 
 export interface PagesContext {
   request: Request;
@@ -94,7 +96,43 @@ export function inferDownloadPlatform(
 }
 
 const MAX_REDIRECTS = 4;
-const MAX_CONTENT_LENGTH_BYTES = 250 * 1024 * 1024; // 250 Mo
+export const MAX_CONTENT_LENGTH_BYTES = 250 * 1024 * 1024; // 250 Mo
+
+function resolveMaxDownloadBytes(env?: AdminEnv): number {
+  const raw = Number((env as Record<string, unknown> | undefined)?.DOWNLOAD_MAX_BYTES_OVERRIDE);
+  if (Number.isFinite(raw) && raw >= 1 && raw <= MAX_CONTENT_LENGTH_BYTES) {
+    return Math.floor(raw);
+  }
+  return MAX_CONTENT_LENGTH_BYTES;
+}
+
+/**
+ * TransformStream comptabilisant les octets réellement streamés
+ * et coupant immédiatement le flux au-delà de `maxBytes` (250 Mo par défaut),
+ * même en l'absence d'en-tête `Content-Length`.
+ */
+export function createByteLimitTransformStream(
+  maxBytes: number = MAX_CONTENT_LENGTH_BYTES,
+  onComplete?: () => void
+): TransformStream<Uint8Array, Uint8Array> {
+  let streamedBytes = 0;
+  return new TransformStream<Uint8Array, Uint8Array>(
+    {
+      transform(chunk, controller) {
+        streamedBytes += chunk.byteLength;
+        if (streamedBytes > maxBytes) {
+          controller.error(new Error('MAX_STREAM_BYTES_EXCEEDED'));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      flush() {
+        onComplete?.();
+      },
+    },
+    new CountQueuingStrategy({ highWaterMark: 16 })
+  );
+}
 
 export function sanitizeFilename(raw: string | null): string {
   const cleaned = String(raw || 'VIDNEX_media.mp4')
@@ -102,19 +140,6 @@ export function sanitizeFilename(raw: string | null): string {
     .replace(/[^a-zA-Z0-9._-]/g, '_')
     .replace(/_{2,}/g, '_');
   return cleaned || 'VIDNEX_media.mp4';
-}
-
-function decodeBase64Safe(b64: string | null): string {
-  if (!b64) return '';
-  try {
-    return decodeURIComponent(escape(atob(b64)));
-  } catch {
-    try {
-      return atob(b64);
-    } catch {
-      return '';
-    }
-  }
 }
 
 function inferMimeType(
@@ -188,7 +213,8 @@ async function fetchMediaStreamWithManualRedirects(
   isInline: boolean,
   rangeHeader: string | null,
   cookieHeader?: string,
-  allowThirdParty = true
+  allowThirdParty = true,
+  maxBytes = MAX_CONTENT_LENGTH_BYTES
 ): Promise<StreamAttemptResult> {
   let currentUrlStr = initialTargetUrl.trim();
   if (currentUrlStr.startsWith('//')) {
@@ -277,7 +303,12 @@ async function fetchMediaStreamWithManualRedirects(
         const lenStr = res.headers.get('Content-Length');
         if (lenStr) {
           const byteLen = Number(lenStr);
-          if (Number.isFinite(byteLen) && byteLen > MAX_CONTENT_LENGTH_BYTES) {
+          if (Number.isFinite(byteLen) && byteLen > maxBytes) {
+            try {
+              await res.body?.cancel();
+            } catch {
+              // Ignorer
+            }
             return { response: null, tooLarge: true, httpStatus: res.status };
           }
         }
@@ -306,7 +337,12 @@ async function fetchMediaStreamWithManualRedirects(
             return { response: null, invalidMedia: true, httpStatus: retryRes.status };
           }
           const lenStr = retryRes.headers.get('Content-Length');
-          if (lenStr && Number(lenStr) > MAX_CONTENT_LENGTH_BYTES) {
+          if (lenStr && Number(lenStr) > maxBytes) {
+            try {
+              await retryRes.body?.cancel();
+            } catch {
+              // Ignorer
+            }
             return { response: null, tooLarge: true, httpStatus: retryRes.status };
           }
           return { response: retryRes, httpStatus: retryRes.status };
@@ -323,15 +359,16 @@ async function fetchMediaStreamWithManualRedirects(
   return { response: null };
 }
 
-export const onRequestOptions = async (): Promise<Response> => {
+export const onRequestOptions = async (
+  context?: { request?: Request }
+): Promise<Response> => {
   return new Response(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
-      'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
-      'Access-Control-Max-Age': '86400',
-    },
+    headers: buildApiCorsHeaders(context?.request, {
+      methods: 'GET, HEAD, OPTIONS',
+      headers: 'Range, Content-Type, Accept',
+      maxAge: '86400',
+    }),
   });
 };
 
@@ -340,11 +377,12 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
   const rawTargetUrl = (reqUrl.searchParams.get('url') || '').trim();
   const altTargetUrl = (reqUrl.searchParams.get('alt') || '').trim();
   const sourcePageUrl = (reqUrl.searchParams.get('src') || '').trim();
-  const decodedCookie = decodeBase64Safe(reqUrl.searchParams.get('ck'));
   const safeFilename = sanitizeFilename(reqUrl.searchParams.get('filename'));
   const isInline = reqUrl.searchParams.get('inline') === '1';
   const rangeHeader = context.request.headers.get('Range');
   const method = context.request.method;
+  const corsHeaders = buildApiCorsHeaders(context.request);
+  const maxBytes = resolveMaxDownloadBytes(context.env);
 
   const rawIp = getRawClientIp(context.request);
   const ipHash = await hashIpAddress(rawIp, context.env?.IP_HASH_SALT);
@@ -366,8 +404,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 429,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
           'Retry-After': String(rate.retryAfterSec),
         },
       }
@@ -380,12 +418,35 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 400,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
   }
+
+  // Vérification obligatoire de la signature HMAC + expiration (10 min) et résolution du cookie côté serveur
+  const tokenCheck = await verifySignedDownloadRequest(reqUrl, context.env);
+  if (!tokenCheck.valid) {
+    const isExpired = tokenCheck.reason === 'expired';
+    return new Response(
+      JSON.stringify({
+        errorCode: isExpired ? 'DOWNLOAD_TOKEN_EXPIRED' : 'DOWNLOAD_TOKEN_INVALID',
+        error: isExpired
+          ? 'Le lien de téléchargement signé a expiré (validité 10 min). Veuillez relancer l’extraction.'
+          : 'Lien de téléchargement non signé ou invalide.',
+      }),
+      {
+        status: 403,
+        headers: {
+          ...corsHeaders,
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+        },
+      }
+    );
+  }
+  const serverCookie = tokenCheck.cookie || '';
 
   const allowThirdParty = settings.allow_third_party !== false;
 
@@ -404,8 +465,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 400,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
@@ -422,8 +483,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 403,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
@@ -435,8 +496,9 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
     method,
     isInline,
     rangeHeader,
-    decodedCookie,
-    allowThirdParty
+    serverCookie,
+    allowThirdParty,
+    maxBytes
   );
 
   if (attempt.tooLarge) {
@@ -447,8 +509,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 413,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
@@ -462,8 +524,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 403,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
@@ -476,8 +538,9 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       method,
       isInline,
       rangeHeader,
-      decodedCookie,
-      allowThirdParty
+      serverCookie,
+      allowThirdParty,
+      maxBytes
     );
     if (attempt.tooLarge) {
       return new Response(
@@ -487,8 +550,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
         {
           status: 413,
           headers: {
+            ...corsHeaders,
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
           },
         }
       );
@@ -527,7 +590,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
               isInline,
               rangeHeader,
               freshItem.cookie || fresh.cookie,
-              allowThirdParty
+              allowThirdParty,
+              maxBytes
             );
           }
         }
@@ -548,7 +612,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
               isInline,
               rangeHeader,
               freshItem.cookie || fresh.cookie,
-              allowThirdParty
+              allowThirdParty,
+              maxBytes
             );
           }
         }
@@ -561,7 +626,10 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
               freshItem.url,
               method,
               isInline,
-              rangeHeader
+              rangeHeader,
+              undefined,
+              allowThirdParty,
+              maxBytes
             );
           }
         }
@@ -574,7 +642,10 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
               freshItem.url,
               method,
               isInline,
-              rangeHeader
+              rangeHeader,
+              undefined,
+              allowThirdParty,
+              maxBytes
             );
           }
         }
@@ -589,7 +660,10 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
               freshItem.url,
               method,
               isInline,
-              rangeHeader
+              rangeHeader,
+              undefined,
+              allowThirdParty,
+              maxBytes
             );
           }
         }
@@ -617,8 +691,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
         {
           status: 422,
           headers: {
+            ...corsHeaders,
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
           },
         }
       );
@@ -641,8 +715,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
         {
           status: 410,
           headers: {
+            ...corsHeaders,
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
           },
         }
       );
@@ -656,8 +730,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
       {
         status: 502,
         headers: {
+          ...corsHeaders,
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
@@ -714,8 +788,8 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
         {
           status: 422,
           headers: {
+            ...corsHeaders,
             'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
           },
         }
       );
@@ -757,9 +831,10 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
   }
 
   const responseHeaders = new Headers({
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Expose-Headers':
-      'Content-Disposition, Content-Length, Content-Range, Accept-Ranges',
+    ...buildApiCorsHeaders(context.request, {
+      exposeHeaders:
+        'Content-Disposition, Content-Length, Content-Range, Accept-Ranges',
+    }),
     'Content-Type': contentType,
     'Cache-Control': isInline ? 'public, max-age=3600' : 'no-store',
     'X-Content-Type-Options': 'nosniff',
@@ -842,32 +917,34 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
         startEvents
       )
     );
+  }
 
-    if (verifiedBodyStream) {
-      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>(
-        undefined,
-        new CountQueuingStrategy({ highWaterMark: 16 })
-      );
-      const streamTask = verifiedBodyStream
-        .pipeTo(writable)
-        .then(() =>
-          incrementDailyMetrics(context.env, downloadPlatform, ['download_success'])
-        );
-      scheduleBackground(context, streamTask);
+  if (verifiedBodyStream && method !== 'HEAD') {
+    const limitedStream = verifiedBodyStream.pipeThrough(
+      createByteLimitTransformStream(maxBytes, () => {
+        if (shouldTrackDownloadMetric) {
+          scheduleBackground(
+            context,
+            incrementDailyMetrics(context.env, downloadPlatform, ['download_success'])
+          );
+        }
+      })
+    );
 
-      return new Response(readable, {
-        status: upstreamRes.status,
-        headers: responseHeaders,
-      });
-    }
+    return new Response(limitedStream, {
+      status: upstreamRes.status,
+      headers: responseHeaders,
+    });
+  }
 
+  if (shouldTrackDownloadMetric) {
     scheduleBackground(
       context,
       incrementDailyMetrics(context.env, downloadPlatform, ['download_success'])
     );
   }
 
-  return new Response(verifiedBodyStream, {
+  return new Response(method === 'HEAD' ? null : verifiedBodyStream, {
     status: upstreamRes.status,
     headers: responseHeaders,
   });

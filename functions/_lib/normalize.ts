@@ -3,6 +3,8 @@
  * Retourne des codes HTTP sémantiques (400, 403, 404, 429, 502, 504) en cas d'erreur.
  */
 
+import { buildApiCorsHeaders } from './cors.ts';
+
 export type ErrorCode =
   | 'UNSUPPORTED_URL'
   | 'NOT_FOUND'
@@ -90,11 +92,12 @@ export interface ExtractResponse {
   };
 }
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Turnstile-Token',
-};
+function getNormalizeCorsHeaders(request?: Request | null): Record<string, string> {
+  return buildApiCorsHeaders(request, {
+    methods: 'GET, POST, OPTIONS',
+    headers: 'Content-Type, Accept, X-Turnstile-Token',
+  });
+}
 
 export function mapErrorCodeToHttpStatus(code: ErrorCode): number {
   switch (code) {
@@ -137,7 +140,8 @@ export function mapErrorCodeToHttpStatus(code: ErrorCode): number {
 
 export function createSuccessResponse(
   data: Omit<ExtractResponse, 'ok'>,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  request?: Request | null
 ): Response {
   const { engineStage: _es, httpStatus: _hs, contentKind: _ck, engineFn: _ef, cookie: _ck2, ...publicData } = data;
   const body: ExtractResponse = {
@@ -147,7 +151,7 @@ export function createSuccessResponse(
   return new Response(JSON.stringify(body), {
     status: 200,
     headers: {
-      ...CORS_HEADERS,
+      ...getNormalizeCorsHeaders(request),
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'public, max-age=60, s-maxage=300',
       ...(extraHeaders || {}),
@@ -159,7 +163,8 @@ export function createErrorResponse(
   code: ErrorCode,
   message: string,
   httpStatus?: number,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  request?: Request | null
 ): Response {
   const status = httpStatus ?? mapErrorCodeToHttpStatus(code);
   const body: ExtractResponse = {
@@ -172,7 +177,7 @@ export function createErrorResponse(
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...getNormalizeCorsHeaders(request),
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
       ...(extraHeaders || {}),
@@ -180,11 +185,11 @@ export function createErrorResponse(
   });
 }
 
-export function optionsResponse(): Response {
+export function optionsResponse(request?: Request | null): Response {
   return new Response(null, {
     status: 204,
     headers: {
-      ...CORS_HEADERS,
+      ...getNormalizeCorsHeaders(request),
       'Access-Control-Max-Age': '86400',
     },
   });

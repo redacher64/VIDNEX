@@ -63,6 +63,8 @@ import {
   extractRequestCountry,
   extractSafeDomain,
 } from '../_lib/visitAnalytics.ts';
+import { buildApiCorsHeaders } from '../_lib/cors.ts';
+import { buildSignedDownloadUrl } from '../_lib/downloadToken.ts';
 
 export interface Env extends AdminEnv {
   IG_SESSION_ID?: string;
@@ -79,8 +81,10 @@ export interface PagesContext {
   waitUntil?: (promise: Promise<unknown>) => void;
 }
 
-export const onRequestOptions = async (): Promise<Response> => {
-  return optionsResponse();
+export const onRequestOptions = async (
+  context?: { request?: Request }
+): Promise<Response> => {
+  return optionsResponse(context?.request);
 };
 
 export const onRequestGet = async (context: PagesContext): Promise<Response> => {
@@ -95,15 +99,7 @@ export const onRequestPost = async (context: PagesContext): Promise<Response> =>
   return handleExtract(context.request, context.env || {}, ctx);
 };
 
-function encodeBase64Safe(str: string): string {
-  try {
-    return btoa(unescape(encodeURIComponent(str)));
-  } catch {
-    return '';
-  }
-}
-
-function wrapDownloadUrl(
+async function wrapDownloadUrl(
   rawUrl: string,
   filename: string,
   inline = false,
@@ -112,30 +108,21 @@ function wrapDownloadUrl(
     backupUrl?: string;
     sourceUrl?: string;
     story?: boolean;
+    env?: AdminEnv;
   }
-): string {
-  if (!rawUrl || rawUrl.startsWith('/api/download')) return rawUrl;
-  const params = new URLSearchParams({
-    url: rawUrl,
-    filename,
-  });
-  if (inline) {
-    params.set('inline', '1');
-  }
-  if (options?.story) {
-    params.set('story', '1');
-  }
-  if (options?.cookie) {
-    const b64 = encodeBase64Safe(options.cookie);
-    if (b64) params.set('ck', b64);
-  }
-  if (options?.backupUrl) {
-    params.set('alt', options.backupUrl);
-  }
-  if (options?.sourceUrl) {
-    params.set('src', options.sourceUrl);
-  }
-  return `/api/download?${params.toString()}`;
+): Promise<string> {
+  return buildSignedDownloadUrl(
+    {
+      url: rawUrl,
+      filename,
+      inline,
+      cookie: options?.cookie,
+      backupUrl: options?.backupUrl,
+      sourceUrl: options?.sourceUrl,
+      story: options?.story,
+    },
+    options?.env
+  );
 }
 
 function scheduleAsyncLog(
@@ -400,9 +387,10 @@ async function handleExtract(
           {
             status: 403,
             headers: {
-              'Access-Control-Allow-Origin': '*',
-              'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-              'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Turnstile-Token',
+              ...buildApiCorsHeaders(request, {
+                methods: 'GET, POST, OPTIONS',
+                headers: 'Content-Type, Accept, X-Turnstile-Token',
+              }),
               'Content-Type': 'application/json; charset=utf-8',
               'Cache-Control': 'no-store',
               'X-Turnstile-Challenge': challengeReason,
@@ -915,32 +903,35 @@ async function runExtractionPipeline(params: {
       ])
     );
 
-    const proxiedThumb = wrapDownloadUrl(
-      singleItem.thumbnail,
-      `instagram_${safeUser}_story_${safeStoryId}_thumb.jpg`,
-      true,
-      { story: true }
-    );
-    const proxiedMedia = wrapDownloadUrl(
-      singleItem.url,
-      `instagram_${safeUser}_story_${safeStoryId}.${storyExt}`,
-      false,
-      { story: true }
-    );
+    const [proxiedThumb, proxiedMedia, proxiedAvatar] = await Promise.all([
+      wrapDownloadUrl(
+        singleItem.thumbnail,
+        `instagram_${safeUser}_story_${safeStoryId}_thumb.jpg`,
+        true,
+        { story: true, env }
+      ),
+      wrapDownloadUrl(
+        singleItem.url,
+        `instagram_${safeUser}_story_${safeStoryId}.${storyExt}`,
+        false,
+        { story: true, env }
+      ),
+      storyOutcome.author?.avatar &&
+      (storyOutcome.author.avatar.startsWith('http://') ||
+        storyOutcome.author.avatar.startsWith('https://'))
+        ? wrapDownloadUrl(
+            storyOutcome.author.avatar,
+            `instagram_${safeUser}_avatar.jpg`,
+            true,
+            { story: true, env }
+          )
+        : Promise.resolve(storyOutcome.author?.avatar),
+    ]);
+
     const proxiedAuthor = storyOutcome.author
       ? {
           ...storyOutcome.author,
-          avatar:
-            storyOutcome.author.avatar &&
-            (storyOutcome.author.avatar.startsWith('http://') ||
-              storyOutcome.author.avatar.startsWith('https://'))
-              ? wrapDownloadUrl(
-                  storyOutcome.author.avatar,
-                  `instagram_${safeUser}_avatar.jpg`,
-                  true,
-                  { story: true }
-                )
-              : storyOutcome.author.avatar,
+          avatar: proxiedAvatar,
         }
       : { username: safeUser };
 
@@ -975,7 +966,8 @@ async function runExtractionPipeline(params: {
           canListAll: Boolean(storyUsername),
         },
       },
-      { 'Cache-Control': 'no-store' }
+      { 'Cache-Control': 'no-store' },
+      request
     );
   } else if (detection.platform === 'instagram') {
     result = await extractInstagram(
@@ -1100,63 +1092,73 @@ async function runExtractionPipeline(params: {
     ? detection.cleanUrl
     : undefined;
 
-  const transformedItems = (result.items || []).map((item, idx) => {
-    const ext =
-      item.ext ||
-      (item.kind === 'video' ? 'mp4' : item.kind === 'audio' ? 'm4a' : 'jpg');
-    const qualityTag = (item.quality || `${idx + 1}`).replace(/[^a-zA-Z0-9]/g, '');
-    const safeFilename = isIgProfile
-      ? idx === 0
-        ? `instagram_${profileUsername}_profile.jpg`
-        : `instagram_${profileUsername}_story_${idx}.${ext}`
-      : isLinkedInProfile
-      ? `linkedin_${profileUsername}_profile.${ext}`
-      : result.platform === 'tiktok' && item.kind === 'audio'
-      ? `tiktok_${tweetOrMediaId}.${ext}`
-      : result.platform === 'facebook'
-      ? `facebook_${tweetOrMediaId}.${ext}`
-      : result.platform === 'x'
-      ? (result.items || []).length > 1
-        ? `x_${username}_${tweetOrMediaId}_${qualityTag || idx + 1}.${ext}`
-        : `x_${username}_${tweetOrMediaId}.${ext}`
-      : `VIDNEX_${result.platform}_${username}_${qualityTag}_${idx + 1}.${ext}`;
-    const itemCookie =
-      isIgProfile || isLinkedInProfile ? undefined : item.cookie || sharedCookie;
-    const rawThumbCandidate =
-      item.thumbnail ||
-      (item.kind === 'image' ? item.url : undefined);
+  const transformedItems = await Promise.all(
+    (result.items || []).map(async (item, idx) => {
+      const ext =
+        item.ext ||
+        (item.kind === 'video' ? 'mp4' : item.kind === 'audio' ? 'm4a' : 'jpg');
+      const qualityTag = (item.quality || `${idx + 1}`).replace(/[^a-zA-Z0-9]/g, '');
+      const safeFilename = isIgProfile
+        ? idx === 0
+          ? `instagram_${profileUsername}_profile.jpg`
+          : `instagram_${profileUsername}_story_${idx}.${ext}`
+        : isLinkedInProfile
+        ? `linkedin_${profileUsername}_profile.${ext}`
+        : result.platform === 'tiktok' && item.kind === 'audio'
+        ? `tiktok_${tweetOrMediaId}.${ext}`
+        : result.platform === 'facebook'
+        ? `facebook_${tweetOrMediaId}.${ext}`
+        : result.platform === 'x'
+        ? (result.items || []).length > 1
+          ? `x_${username}_${tweetOrMediaId}_${qualityTag || idx + 1}.${ext}`
+          : `x_${username}_${tweetOrMediaId}.${ext}`
+        : `VIDNEX_${result.platform}_${username}_${qualityTag}_${idx + 1}.${ext}`;
+      const itemCookie =
+        isIgProfile || isLinkedInProfile ? undefined : item.cookie || sharedCookie;
+      const rawThumbCandidate =
+        item.thumbnail ||
+        (item.kind === 'image' ? item.url : undefined);
+      const { cookie: _strippedCookie, ...publicItem } = item;
 
-    return {
-      ...item,
-      index: typeof item.index === 'number' ? item.index : idx + 1,
-      thumbnail: rawThumbCandidate
-        ? wrapDownloadUrl(
-            rawThumbCandidate,
-            isIgProfile
-              ? idx === 0
-                ? `instagram_${profileUsername}_profile.jpg`
-                : `instagram_${profileUsername}_story_thumb_${idx}.jpg`
-              : isLinkedInProfile
-              ? `linkedin_${profileUsername}_profile.${ext}`
-              : result.platform === 'facebook'
-              ? `facebook_${tweetOrMediaId}_thumb_${idx + 1}.jpg`
-              : result.platform === 'x'
-              ? `x_${username}_${tweetOrMediaId}_thumb_${idx + 1}.jpg`
-              : `VIDNEX_${result.platform}_${username}_slide_${idx + 1}.jpg`,
-            true,
-            {
-              cookie: itemCookie,
-              sourceUrl: linkedInAutoHealSrc,
-            }
-          )
-        : undefined,
-      url: wrapDownloadUrl(item.url, safeFilename, false, {
-        cookie: itemCookie,
-        backupUrl: item.backupUrl,
-        sourceUrl: detection.cleanUrl,
-      }),
-    };
-  });
+      const [signedThumb, signedUrl] = await Promise.all([
+        rawThumbCandidate
+          ? wrapDownloadUrl(
+              rawThumbCandidate,
+              isIgProfile
+                ? idx === 0
+                  ? `instagram_${profileUsername}_profile.jpg`
+                  : `instagram_${profileUsername}_story_thumb_${idx}.jpg`
+                : isLinkedInProfile
+                ? `linkedin_${profileUsername}_profile.${ext}`
+                : result.platform === 'facebook'
+                ? `facebook_${tweetOrMediaId}_thumb_${idx + 1}.jpg`
+                : result.platform === 'x'
+                ? `x_${username}_${tweetOrMediaId}_thumb_${idx + 1}.jpg`
+                : `VIDNEX_${result.platform}_${username}_slide_${idx + 1}.jpg`,
+              true,
+              {
+                cookie: itemCookie,
+                sourceUrl: linkedInAutoHealSrc,
+                env,
+              }
+            )
+          : Promise.resolve(undefined),
+        wrapDownloadUrl(item.url, safeFilename, false, {
+          cookie: itemCookie,
+          backupUrl: item.backupUrl,
+          sourceUrl: detection.cleanUrl,
+          env,
+        }),
+      ]);
+
+      return {
+        ...publicItem,
+        index: typeof item.index === 'number' ? item.index : idx + 1,
+        thumbnail: signedThumb,
+        url: signedUrl,
+      };
+    })
+  );
 
   // Proxy pour la miniature principale (inline=1)
   let proxyThumbnail = result.thumbnail || '';
@@ -1164,7 +1166,7 @@ async function runExtractionPipeline(params: {
     proxyThumbnail &&
     (proxyThumbnail.startsWith('http://') || proxyThumbnail.startsWith('https://'))
   ) {
-    proxyThumbnail = wrapDownloadUrl(
+    proxyThumbnail = await wrapDownloadUrl(
       proxyThumbnail,
       isIgProfile
         ? `instagram_${profileUsername}_profile.jpg`
@@ -1175,6 +1177,7 @@ async function runExtractionPipeline(params: {
       {
         cookie: sharedCookie,
         sourceUrl: linkedInAutoHealSrc,
+        env,
       }
     );
   }
@@ -1187,7 +1190,7 @@ async function runExtractionPipeline(params: {
           result.author.avatar &&
           (result.author.avatar.startsWith('http://') ||
             result.author.avatar.startsWith('https://'))
-            ? wrapDownloadUrl(
+            ? await wrapDownloadUrl(
                 result.author.avatar,
                 isIgProfile
                   ? `instagram_${profileUsername}_profile.jpg`
@@ -1198,20 +1201,25 @@ async function runExtractionPipeline(params: {
                 {
                   cookie: sharedCookie,
                   sourceUrl: linkedInAutoHealSrc,
+                  env,
                 }
               )
             : result.author.avatar,
       }
     : undefined;
 
-  return createSuccessResponse({
-    id: tweetOrMediaId,
-    platform: result.platform,
-    type: result.type,
-    title: result.title,
-    duration: result.duration,
-    author: transformedAuthor,
-    thumbnail: proxyThumbnail,
-    items: transformedItems,
-  });
+  return createSuccessResponse(
+    {
+      id: tweetOrMediaId,
+      platform: result.platform,
+      type: result.type,
+      title: result.title,
+      duration: result.duration,
+      author: transformedAuthor,
+      thumbnail: proxyThumbnail,
+      items: transformedItems,
+    },
+    undefined,
+    request
+  );
 }

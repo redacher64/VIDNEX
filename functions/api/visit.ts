@@ -22,6 +22,7 @@ import {
   isBotUserAgent,
   normalizeEntryPage,
 } from '../_lib/visitAnalytics.ts';
+import { buildApiCorsHeaders } from '../_lib/cors.ts';
 
 export interface PagesContext {
   request: Request;
@@ -35,14 +36,17 @@ const NO_STORE_HEADERS = {
   'X-Robots-Tag': 'noindex, nofollow',
 };
 
-export const onRequestOptions = async (): Promise<Response> => {
+export const onRequestOptions = async (
+  context?: { request?: Request }
+): Promise<Response> => {
   return new Response(null, {
     status: 204,
     headers: {
       ...NO_STORE_HEADERS,
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      ...buildApiCorsHeaders(context?.request, {
+        methods: 'POST, OPTIONS',
+        headers: 'Content-Type',
+      }),
     },
   });
 };

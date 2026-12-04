@@ -2119,6 +2119,7 @@ test('LinkedIn Production 10-Scenario Suite: URL variants, embedded Voyager JSON
   } = await import('../functions/_lib/linkedin.ts');
   const { onRequestPost: extractPost } = await import('../functions/api/extract.ts');
   const { onRequestGet: downloadGet } = await import('../functions/api/download.ts');
+  const { buildSignedDownloadUrl } = await import('../functions/_lib/downloadToken.ts');
   const {
     mapExtractResponseToMediaResult,
     getLocalizedErrorMessage,
@@ -2299,14 +2300,17 @@ test('LinkedIn Production 10-Scenario Suite: URL variants, embedded Voyager JSON
     const invalidImageExtractJson: any = await invalidImageExtractRes.json();
     assert.equal(invalidImageExtractJson.error.code, 'INVALID_IMAGE');
 
+    const signedInvalidImgPath = await buildSignedDownloadUrl(
+      {
+        url: 'https://media.licdn.com/dms/image/v2/D5603AQG/profile-displayphoto-shrink_800_800/0/1700000000000?e=2147483647&v=beta&t=corrupt',
+        filename: 'linkedin_corrupt_profile',
+        ext: 'jpg',
+        inline: true,
+      },
+      env
+    );
     const invalidImageDownloadRes = await downloadGet({
-      request: new Request(
-        'https://vidnex.space/api/download?url=' +
-          encodeURIComponent(
-            'https://media.licdn.com/dms/image/v2/D5603AQG/profile-displayphoto-shrink_800_800/0/1700000000000?e=2147483647&v=beta&t=corrupt'
-          ) +
-          '&ext=jpg&inline=1'
-      ),
+      request: new Request(`https://vidnex.space${signedInvalidImgPath}`),
       env,
     });
     assert.equal(invalidImageDownloadRes.status, 422);
@@ -2407,13 +2411,16 @@ test('LinkedIn Production 10-Scenario Suite: URL variants, embedded Voyager JSON
     assert.equal(previewBytes.byteLength, webp800x800.byteLength);
 
     // Scenario 10: Successful attachment download (/api/download) + Auto-Heal when initial signed URL expired
-    const expiredDownloadUrl =
-      'https://vidnex.space/api/download?url=' +
-      encodeURIComponent(
-        'https://media.licdn.com/dms/image/v2/D5603AQG/profile-displayphoto-shrink_800_800/0/1700000000000?e=1600000000&v=beta&t=expired_token'
-      ) +
-      '&filename=linkedin_cached-founder_profile&ext=webp&src=' +
-      encodeURIComponent('https://www.linkedin.com/in/cached-founder');
+    const signedExpiredPath = await buildSignedDownloadUrl(
+      {
+        url: 'https://media.licdn.com/dms/image/v2/D5603AQG/profile-displayphoto-shrink_800_800/0/1700000000000?e=1600000000&v=beta&t=expired_token',
+        filename: 'linkedin_cached-founder_profile',
+        ext: 'webp',
+        sourceUrl: 'https://www.linkedin.com/in/cached-founder',
+      },
+      env
+    );
+    const expiredDownloadUrl = `https://vidnex.space${signedExpiredPath}`;
 
     const healedDownloadRes = await downloadGet({
       request: new Request(expiredDownloadUrl),

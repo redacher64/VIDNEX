@@ -98,6 +98,7 @@ import {
   SUPPORTED_LOCALES,
   type SupportedLocale,
 } from './src/i18n/config.ts';
+import { buildApiCorsHeaders } from './functions/_lib/cors.ts';
 
 export interface WorkerEnv extends ExtractEnv {
   ASSETS?: {
@@ -115,7 +116,7 @@ async function routeInner(
   const { pathname } = url;
 
   if (pathname === '/api/extract') {
-    if (request.method === 'OPTIONS') return extractOptions();
+    if (request.method === 'OPTIONS') return extractOptions({ request });
     if (request.method === 'GET') {
       return extractGet({ request, env, ctx });
     }
@@ -126,7 +127,7 @@ async function routeInner(
   }
 
   if (pathname === '/api/download') {
-    if (request.method === 'OPTIONS') return downloadOptions();
+    if (request.method === 'OPTIONS') return downloadOptions({ request });
     if (request.method === 'GET' || request.method === 'HEAD') {
       return downloadGet({
         request,
@@ -138,7 +139,7 @@ async function routeInner(
   }
 
   if (pathname === '/api/stories') {
-    if (request.method === 'OPTIONS') return storiesOptions();
+    if (request.method === 'OPTIONS') return storiesOptions({ request });
     if (request.method === 'GET') {
       return storiesGet({ request, env, ctx });
     }
@@ -166,7 +167,7 @@ async function routeInner(
   }
 
   if (pathname === '/api/visit') {
-    if (request.method === 'OPTIONS') return visitOptions();
+    if (request.method === 'OPTIONS') return visitOptions({ request });
     if (request.method === 'POST') return visitPost({ request, env, ctx });
     return new Response('Method Not Allowed', { status: 405 });
   }
@@ -213,13 +214,13 @@ async function routeInner(
   }
 
   if (pathname === '/api/contact') {
-    if (request.method === 'OPTIONS') return contactOptions();
+    if (request.method === 'OPTIONS') return contactOptions({ request });
     if (request.method === 'POST') return contactPost({ request, env, ctx });
     return new Response('Method Not Allowed', { status: 405 });
   }
 
   if (pathname === '/api/dmca') {
-    if (request.method === 'OPTIONS') return dmcaOptions();
+    if (request.method === 'OPTIONS') return dmcaOptions({ request });
     if (request.method === 'POST') return dmcaPost({ request, env, ctx });
     return new Response('Method Not Allowed', { status: 405 });
   }
@@ -284,8 +285,8 @@ async function routeInner(
       }),
       {
         headers: {
+          ...buildApiCorsHeaders(request),
           'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );

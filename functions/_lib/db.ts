@@ -55,6 +55,7 @@ export interface AdminEnv {
   TURNSTILE_HOSTNAMES?: string;
   TURNSTILE_FORCE_ENABLE?: string;
   TURNSTILE_COOKIE_SECRET?: string;
+  DOWNLOAD_TOKEN_SECRET?: string;
   VITE_TURNSTILE_SITE_KEY?: string;
   [key: string]: unknown;
 }
@@ -138,6 +139,8 @@ const D1_BOOTSTRAP_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_suspect_ips_expires_at ON suspect_ips(expires_at)`,
   `CREATE TABLE IF NOT EXISTS form_submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, subject TEXT, target_url TEXT, message TEXT NOT NULL, ip_hash TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_form_submissions_created_at ON form_submissions(created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS download_tokens (token_id TEXT PRIMARY KEY, cookie_value TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_download_tokens_expires_at ON download_tokens(expires_at)`,
 ];
 
 /**
@@ -688,6 +691,10 @@ export function createMemoryD1Database(): D1Database {
   let auditLogs: AuditLogRow[] = [];
   let blogArticles: BlogArticleRow[] = [];
   let blogTranslations: BlogTranslationRow[] = [];
+  const downloadTokens = new Map<
+    string,
+    { token_id: string; cookie_value: string; expires_at: number }
+  >();
   let blogRevisions: BlogRevisionRow[] = [];
   let blogRedirects: BlogRedirectRow[] = [];
   const blogMedia = new Map<string, BlogMediaRow>();
@@ -1848,6 +1855,46 @@ export function createMemoryD1Database(): D1Database {
       if (lower.startsWith('delete from blog_media where id = ?')) {
         const id = String(boundValues[0] || '');
         blogMedia.delete(id);
+        return [];
+      }
+
+      // 15. DOWNLOAD_TOKENS (server-side cookie store bound to HMAC download tokens)
+      if (
+        lower.startsWith('insert or replace into download_tokens') ||
+        lower.startsWith('insert into download_tokens')
+      ) {
+        const token_id = String(boundValues[0] || '');
+        const cookie_value = String(boundValues[1] || '');
+        const expires_at = Number(boundValues[2] || 0);
+        if (token_id) {
+          downloadTokens.set(token_id, { token_id, cookie_value, expires_at });
+        }
+        return [];
+      }
+      if (lower.startsWith('select') && lower.includes('from download_tokens')) {
+        if (lower.includes('where token_id = ?')) {
+          const token_id = String(boundValues[0] || '');
+          const found = downloadTokens.get(token_id);
+          return found ? [{ ...found }] : [];
+        }
+        return Array.from(downloadTokens.values()).map((r) => ({ ...r }));
+      }
+      if (lower.startsWith('delete from download_tokens')) {
+        if (lower.includes('where expires_at <= ?')) {
+          const cutoff = Number(boundValues[0] || 0);
+          for (const [key, val] of downloadTokens.entries()) {
+            if (val.expires_at <= cutoff) {
+              downloadTokens.delete(key);
+            }
+          }
+          return [];
+        }
+        if (lower.includes('where token_id = ?')) {
+          const token_id = String(boundValues[0] || '');
+          downloadTokens.delete(token_id);
+          return [];
+        }
+        downloadTokens.clear();
         return [];
       }
 

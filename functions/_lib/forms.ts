@@ -16,6 +16,7 @@ import {
   hashIpAddress,
 } from './db.ts';
 import { createErrorResponse, optionsResponse } from './normalize.ts';
+import { buildApiCorsHeaders } from './cors.ts';
 import { checkD1HourlyRateLimit } from './ratelimit.ts';
 import {
   isBotOrMissingUserAgent,
@@ -64,7 +65,7 @@ export async function handleFormSubmission(
     (context.waitUntil ? { waitUntil: context.waitUntil } : undefined);
 
   if (request.method === 'OPTIONS') {
-    return optionsResponse();
+    return optionsResponse(request);
   }
 
   if (request.method !== 'POST') {
@@ -107,9 +108,9 @@ export async function handleFormSubmission(
       {
         status: 200,
         headers: {
+          ...buildApiCorsHeaders(request),
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
-          'Access-Control-Allow-Origin': '*',
         },
       }
     );
@@ -228,9 +229,9 @@ export async function handleFormSubmission(
     {
       status: 200,
       headers: {
+        ...buildApiCorsHeaders(request),
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
       },
     }
   );

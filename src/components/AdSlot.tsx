@@ -260,6 +260,7 @@ export const AdSlot: React.FC<AdSlotProps> = ({
                 key={`${slotId}-${bannerUnit.key}`}
                 title={`Adsterra-${slotId}`}
                 srcDoc={srcDoc}
+                sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
                 width={bannerUnit.width}
                 height={bannerUnit.height}
                 scrolling="no"

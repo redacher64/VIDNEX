@@ -42,6 +42,8 @@ import {
   normalizeInstagramStoryUsername,
 } from '../_lib/instagramStories.ts';
 import { extractRequestCountry } from '../_lib/visitAnalytics.ts';
+import { buildApiCorsHeaders } from '../_lib/cors.ts';
+import { buildSignedDownloadUrl } from '../_lib/downloadToken.ts';
 
 export interface PagesContext {
   request: Request;
@@ -50,14 +52,10 @@ export interface PagesContext {
   waitUntil?: (promise: Promise<unknown>) => void;
 }
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept',
-};
-
-export const onRequestOptions = async (): Promise<Response> => {
-  return optionsResponse();
+export const onRequestOptions = async (
+  context?: { request?: Request }
+): Promise<Response> => {
+  return optionsResponse(context?.request);
 };
 
 export const onRequestGet = async (context: PagesContext): Promise<Response> => {
@@ -86,21 +84,21 @@ function scheduleAsync(
   }
 }
 
-function wrapStoryDownloadUrl(
+async function wrapStoryDownloadUrl(
   rawUrl: string,
   filename: string,
-  inline: boolean
-): string {
-  if (!rawUrl || rawUrl.startsWith('/api/download')) return rawUrl;
-  const params = new URLSearchParams({
-    url: rawUrl,
-    filename,
-    story: '1',
-  });
-  if (inline) {
-    params.set('inline', '1');
-  }
-  return `/api/download?${params.toString()}`;
+  inline: boolean,
+  env?: AdminEnv
+): Promise<string> {
+  return buildSignedDownloadUrl(
+    {
+      url: rawUrl,
+      filename,
+      inline,
+      story: true,
+    },
+    env
+  );
 }
 
 function getStoryErrorDefaultMessage(code: string): string {
@@ -358,38 +356,46 @@ async function handleListStories(
     ])
   );
 
-  // 5. Proxy de toutes les miniatures et médias via `/api/download`
+  // 5. Proxy de toutes les miniatures et médias via `/api/download` signé HMAC
   const safeUser = username.replace(/[^a-z0-9._-]/g, '') || 'instagram';
-  const proxiedItems = outcome.items.map((item, idx) => {
-    const ext = item.kind === 'video' ? 'mp4' : 'jpg';
-    const fileId = (item.id || String(idx + 1)).replace(/[^a-zA-Z0-9_-]/g, '');
-    const isSelected = requestedStoryId
-      ? item.id === requestedStoryId ||
-        item.id.startsWith(`${requestedStoryId}_`)
-      : undefined;
-    return {
-      id: item.id,
-      index: idx + 1,
-      kind: item.kind,
-      ext,
-      quality: item.kind === 'video' ? '1080p' : 'HD',
-      ...(item.width ? { width: item.width } : {}),
-      ...(item.height ? { height: item.height } : {}),
-      taken_at: item.taken_at,
-      expires_at: item.expires_at,
-      ...(typeof isSelected === 'boolean' ? { selected: isSelected } : {}),
-      thumbnail: wrapStoryDownloadUrl(
-        item.thumbnail,
-        `instagram_${safeUser}_story_${fileId}_thumb.jpg`,
-        true
-      ),
-      url: wrapStoryDownloadUrl(
-        item.url,
-        `instagram_${safeUser}_story_${idx + 1}_${fileId}.${ext}`,
-        false
-      ),
-    };
-  });
+  const proxiedItems = await Promise.all(
+    outcome.items.map(async (item, idx) => {
+      const ext = item.kind === 'video' ? 'mp4' : 'jpg';
+      const fileId = (item.id || String(idx + 1)).replace(/[^a-zA-Z0-9_-]/g, '');
+      const isSelected = requestedStoryId
+        ? item.id === requestedStoryId ||
+          item.id.startsWith(`${requestedStoryId}_`)
+        : undefined;
+      const [proxiedThumb, proxiedUrl] = await Promise.all([
+        wrapStoryDownloadUrl(
+          item.thumbnail,
+          `instagram_${safeUser}_story_${fileId}_thumb.jpg`,
+          true,
+          env
+        ),
+        wrapStoryDownloadUrl(
+          item.url,
+          `instagram_${safeUser}_story_${idx + 1}_${fileId}.${ext}`,
+          false,
+          env
+        ),
+      ]);
+      return {
+        id: item.id,
+        index: idx + 1,
+        kind: item.kind,
+        ext,
+        quality: item.kind === 'video' ? '1080p' : 'HD',
+        ...(item.width ? { width: item.width } : {}),
+        ...(item.height ? { height: item.height } : {}),
+        taken_at: item.taken_at,
+        expires_at: item.expires_at,
+        ...(typeof isSelected === 'boolean' ? { selected: isSelected } : {}),
+        thumbnail: proxiedThumb,
+        url: proxiedUrl,
+      };
+    })
+  );
 
   const proxiedAuthor = outcome.author
     ? {
@@ -398,10 +404,11 @@ async function handleListStories(
           outcome.author.avatar &&
           (outcome.author.avatar.startsWith('http://') ||
             outcome.author.avatar.startsWith('https://'))
-            ? wrapStoryDownloadUrl(
+            ? await wrapStoryDownloadUrl(
                 outcome.author.avatar,
                 `instagram_${safeUser}_avatar.jpg`,
-                true
+                true,
+                env
               )
             : outcome.author.avatar,
       }
@@ -419,7 +426,10 @@ async function handleListStories(
     {
       status: 200,
       headers: {
-        ...CORS_HEADERS,
+        ...buildApiCorsHeaders(request, {
+          methods: 'GET, POST, OPTIONS',
+          headers: 'Content-Type, Accept',
+        }),
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
       },

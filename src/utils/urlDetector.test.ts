@@ -10,6 +10,7 @@ import { getLocalizedErrorMessage } from '../services/extractorService.ts';
 import { detectUrl } from '../../functions/_lib/detect.ts';
 import { isAllowedMediaHost } from '../../functions/_lib/allowlist.ts';
 import { sanitizeFilename } from '../../functions/api/download.ts';
+import { buildSignedDownloadUrl } from '../../functions/_lib/downloadToken.ts';
 import { mapErrorCodeToHttpStatus } from '../../functions/_lib/normalize.ts';
 import {
   checkRateLimit,
@@ -2222,14 +2223,15 @@ describe('VIDNEX URL Detection & Security Suite', () => {
         return origFetch(input, init);
       };
 
+      const signedProfileDlUrl = await buildSignedDownloadUrl(
+        {
+          url: 'https://scontent-cdg4-1.cdninstagram.com/v/t51.2885-19/n4adda_profile.jpg',
+          filename: 'instagram_n4adda_profile.jpg',
+        },
+        adminEnv
+      );
       const dlRes = await worker.fetch(
-        new Request(
-          'https://vidnex.space/api/download?url=' +
-            encodeURIComponent(
-              'https://scontent-cdg4-1.cdninstagram.com/v/t51.2885-19/n4adda_profile.jpg'
-            ) +
-            '&filename=instagram_n4adda_profile.jpg'
-        ),
+        new Request(`https://vidnex.space${signedProfileDlUrl}`),
         adminEnv
       );
       assert.equal(dlRes.status, 200);
@@ -2611,13 +2613,17 @@ describe('VIDNEX URL Detection & Security Suite', () => {
         },
       };
 
-      // 1. Video preview request with inline=1
+      // 1. Video preview request with inline=1 (signed HMAC token)
+      const signedInlinePath = await buildSignedDownloadUrl(
+        {
+          url: targetVideoUrl,
+          filename: 'VIDNEX_tiktok_test_1080p.mp4',
+          inline: true,
+        },
+        { DB: mockDb as any }
+      );
       const inlineRes = await worker.fetch(
-        new Request(
-          `https://vidnex.space/api/download?url=${encodeURIComponent(
-            targetVideoUrl
-          )}&filename=VIDNEX_tiktok_test_1080p.mp4&inline=1`
-        ),
+        new Request(`https://vidnex.space${signedInlinePath}`),
         { DB: mockDb as any },
         ctx
       );
@@ -2632,12 +2638,15 @@ describe('VIDNEX URL Detection & Security Suite', () => {
       assert.equal(metricEvents.length, 0);
 
       // 2. Subsequent real download request (without inline=1) for the exact same file within the same minute
+      const signedAttachmentPath = await buildSignedDownloadUrl(
+        {
+          url: targetVideoUrl,
+          filename: 'VIDNEX_tiktok_test_1080p.mp4',
+        },
+        { DB: mockDb as any }
+      );
       const attachmentRes = await worker.fetch(
-        new Request(
-          `https://vidnex.space/api/download?url=${encodeURIComponent(
-            targetVideoUrl
-          )}&filename=VIDNEX_tiktok_test_1080p.mp4`
-        ),
+        new Request(`https://vidnex.space${signedAttachmentPath}`),
         { DB: mockDb as any },
         ctx
       );

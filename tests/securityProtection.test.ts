@@ -831,4 +831,279 @@ describe('VIDNEX Anti-Spam, Rate Limit, Turnstile, Filtering & Auto-Block Suite'
     );
     assert.equal(afterUnblock.status, 200);
   });
+
+  it('6. Security Audit: HMAC download tokens (10m expiry, no ?ck=, server-side cookie), TransformStream byte cutoff without Content-Length, strict CORS on /api/*, AdSlot sandbox, and _headers HSTS/X-Frame-Options', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const {
+      buildSignedDownloadUrl,
+      DOWNLOAD_TOKEN_TTL_MS,
+      resetDownloadTokenMemoryStore,
+      verifySignedDownloadRequest,
+    } = await import('../functions/_lib/downloadToken.ts');
+    const { createByteLimitTransformStream } = await import(
+      '../functions/api/download.ts'
+    );
+
+    resetDownloadTokenMemoryStore();
+    const db = createMemoryD1Database();
+    const env = {
+      DB: db,
+      SESSION_SECRET: 'audit-hmac-secret-2026',
+      IP_HASH_SALT: 'audit-salt-2026',
+    };
+
+    // 6A. AdSlot.tsx has strict sandbox WITHOUT allow-same-origin
+    const adSlotSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/AdSlot.tsx'),
+      'utf8'
+    );
+    assert.ok(
+      adSlotSrc.includes(
+        'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"'
+      ),
+      'AdSlot srcDoc iframe must set exact sandbox attribute'
+    );
+    assert.ok(
+      !adSlotSrc.includes('allow-same-origin'),
+      'AdSlot srcDoc iframe must NOT include allow-same-origin'
+    );
+
+    // 6B. public/_headers includes HSTS + X-Frame-Options: DENY and no CSP
+    const headersFile = fs.readFileSync(
+      path.join(process.cwd(), 'public/_headers'),
+      'utf8'
+    );
+    assert.match(headersFile, /Strict-Transport-Security:\s*max-age=31536000/i);
+    assert.match(headersFile, /X-Frame-Options:\s*DENY/i);
+    assert.ok(
+      !/Content-Security-Policy:/i.test(headersFile),
+      'No CSP should be added to public/_headers yet'
+    );
+
+    // 6C. /api/download HMAC verification: rejects missing, tampered url/filename, and expired (>10m)
+    const targetUrl = 'https://v16-webapp-prime.tiktok.com/video/tos/audit.mp4';
+    const unsignedRes = await worker.fetch(
+      new Request(
+        `https://vidnex.space/api/download?url=${encodeURIComponent(
+          targetUrl
+        )}&filename=audit.mp4`,
+        { headers: { 'CF-Connecting-IP': '198.51.100.81' } }
+      ),
+      env
+    );
+    assert.equal(unsignedRes.status, 403);
+    const unsignedJson: any = await unsignedRes.json();
+    assert.equal(unsignedJson.errorCode, 'DOWNLOAD_TOKEN_INVALID');
+
+    const nowMs = Date.now();
+    const signedPath = await buildSignedDownloadUrl(
+      {
+        url: targetUrl,
+        filename: 'audit.mp4',
+        cookie: 'tt_chain_token=secret-server-cookie-value',
+        nowMs,
+      },
+      env
+    );
+    assert.ok(!signedPath.includes('ck='), 'Signed URL must never contain ?ck=');
+    assert.ok(
+      !signedPath.includes('secret-server-cookie-value'),
+      'Cookie value must never appear in URL'
+    );
+    assert.ok(signedPath.includes('token=dl1.'), 'Signed URL must include HMAC token');
+
+    // Tampered filename -> 403
+    const tamperedFilenameUrl = new URL(`https://vidnex.space${signedPath}`);
+    tamperedFilenameUrl.searchParams.set('filename', 'evil.exe');
+    const tamperedFilenameRes = await worker.fetch(
+      new Request(tamperedFilenameUrl.toString(), {
+        headers: { 'CF-Connecting-IP': '198.51.100.81' },
+      }),
+      env
+    );
+    assert.equal(tamperedFilenameRes.status, 403);
+
+    // Tampered url -> 403
+    const tamperedUrl = new URL(`https://vidnex.space${signedPath}`);
+    tamperedUrl.searchParams.set(
+      'url',
+      'https://v16-webapp-prime.tiktok.com/video/tos/other.mp4'
+    );
+    const tamperedUrlRes = await worker.fetch(
+      new Request(tamperedUrl.toString(), {
+        headers: { 'CF-Connecting-IP': '198.51.100.81' },
+      }),
+      env
+    );
+    assert.equal(tamperedUrlRes.status, 403);
+
+    // Expired token (> 10 min) -> 403 DOWNLOAD_TOKEN_EXPIRED
+    const expiredPath = await buildSignedDownloadUrl(
+      {
+        url: targetUrl,
+        filename: 'audit.mp4',
+        nowMs: nowMs - DOWNLOAD_TOKEN_TTL_MS - 1000,
+      },
+      env
+    );
+    const expiredCheck = await verifySignedDownloadRequest(
+      new URL(`https://vidnex.space${expiredPath}`),
+      env,
+      nowMs
+    );
+    assert.equal(expiredCheck.valid, false);
+    assert.equal(expiredCheck.reason, 'expired');
+
+    const expiredRes = await worker.fetch(
+      new Request(`https://vidnex.space${expiredPath}`, {
+        headers: { 'CF-Connecting-IP': '198.51.100.81' },
+      }),
+      env
+    );
+    assert.equal(expiredRes.status, 403);
+    const expiredJson: any = await expiredRes.json();
+    assert.equal(expiredJson.errorCode, 'DOWNLOAD_TOKEN_EXPIRED');
+
+    // Server-side cookie lookup works across isolates (clear memory cache -> reads from D1) and ignores forged ?ck=
+    resetDownloadTokenMemoryStore();
+    const origFetch = globalThis.fetch;
+    let capturedCookie = '';
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const reqHeaders = new Headers(init?.headers);
+        capturedCookie = reqHeaders.get('Cookie') || '';
+        return new Response(new Uint8Array([0, 1, 2, 3]), {
+          status: 200,
+          headers: { 'Content-Type': 'video/mp4' },
+        });
+      }) as typeof fetch;
+
+      const withForgedCk = `${signedPath}&ck=${encodeURIComponent(
+        btoa('forged=attacker_cookie')
+      )}`;
+      const validDlRes = await worker.fetch(
+        new Request(`https://vidnex.space${withForgedCk}`, {
+          headers: { 'CF-Connecting-IP': '198.51.100.82' },
+        }),
+        env
+      );
+      assert.equal(validDlRes.status, 200);
+      assert.equal(capturedCookie, 'tt_chain_token=secret-server-cookie-value');
+      await validDlRes.arrayBuffer();
+
+      // 6D. TransformStream cuts off stream exceeding limit even WITHOUT Content-Length
+      const chunkedStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(600));
+          controller.enqueue(new Uint8Array(600)); // total 1200 > 1024 cap
+          controller.close();
+        },
+      });
+      globalThis.fetch = (async () =>
+        new Response(chunkedStream, {
+          status: 200,
+          headers: { 'Content-Type': 'video/mp4' }, // NO Content-Length header!
+        })) as typeof fetch;
+
+      const cappedPath = await buildSignedDownloadUrl(
+        {
+          url: 'https://v16-webapp-prime.tiktok.com/video/tos/huge-no-length.mp4',
+          filename: 'huge.mp4',
+        },
+        env
+      );
+      const cappedRes = await worker.fetch(
+        new Request(`https://vidnex.space${cappedPath}`, {
+          headers: { 'CF-Connecting-IP': '198.51.100.83' },
+        }),
+        { ...env, DOWNLOAD_MAX_BYTES_OVERRIDE: 1024 }
+      );
+      assert.equal(cappedRes.status, 200);
+      await assert.rejects(
+        () => cappedRes.arrayBuffer(),
+        /MAX_STREAM_BYTES_EXCEEDED/
+      );
+
+      // Direct unit check on createByteLimitTransformStream
+      const smallStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(50));
+          controller.enqueue(new Uint8Array(50));
+          controller.close();
+        },
+      });
+      const okBytes = await new Response(
+        smallStream.pipeThrough(createByteLimitTransformStream(100))
+      ).arrayBuffer();
+      assert.equal(okBytes.byteLength, 100);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 6E. Strict CORS on /api/*: https://vidnex.space + https://www.vidnex.space, NEVER '*' or attacker origin
+    const corsEndpoints = [
+      { path: '/api/health', method: 'GET' },
+      { path: '/api/public-config', method: 'GET' },
+      { path: '/api/extract', method: 'OPTIONS' },
+      { path: '/api/download', method: 'OPTIONS' },
+      { path: '/api/stories', method: 'OPTIONS' },
+      { path: '/api/visit', method: 'OPTIONS' },
+      { path: '/api/contact', method: 'OPTIONS' },
+      { path: '/api/dmca', method: 'OPTIONS' },
+    ];
+
+    for (const ep of corsEndpoints) {
+      const apexRes = await worker.fetch(
+        new Request(`https://vidnex.space${ep.path}`, {
+          method: ep.method,
+          headers: {
+            Origin: 'https://vidnex.space',
+            'User-Agent': BROWSER_UA,
+          },
+        }),
+        env
+      );
+      assert.equal(
+        apexRes.headers.get('Access-Control-Allow-Origin'),
+        'https://vidnex.space',
+        `${ep.method} ${ep.path} must return https://vidnex.space for apex Origin`
+      );
+
+      const wwwRes = await worker.fetch(
+        new Request(`https://vidnex.space${ep.path}`, {
+          method: ep.method,
+          headers: {
+            Origin: 'https://www.vidnex.space',
+            'User-Agent': BROWSER_UA,
+          },
+        }),
+        env
+      );
+      assert.equal(
+        wwwRes.headers.get('Access-Control-Allow-Origin'),
+        'https://www.vidnex.space',
+        `${ep.method} ${ep.path} must allow https://www.vidnex.space Origin`
+      );
+
+      const evilRes = await worker.fetch(
+        new Request(`https://vidnex.space${ep.path}`, {
+          method: ep.method,
+          headers: {
+            Origin: 'https://evil.attacker.example',
+            'User-Agent': BROWSER_UA,
+          },
+        }),
+        env
+      );
+      const evilAcao = evilRes.headers.get('Access-Control-Allow-Origin');
+      assert.notEqual(evilAcao, '*', `${ep.method} ${ep.path} must never emit wildcard CORS`);
+      assert.notEqual(
+        evilAcao,
+        'https://evil.attacker.example',
+        `${ep.method} ${ep.path} must never reflect untrusted Origin`
+      );
+      assert.equal(evilAcao, 'https://vidnex.space');
+    }
+  });
 });

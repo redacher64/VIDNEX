@@ -1,4 +1,5 @@
 import { type AdminEnv } from '../_lib/db.ts';
+import { buildApiCorsHeaders } from '../_lib/cors.ts';
 import { getSystemSettings } from '../_lib/settings.ts';
 import {
   getTurnstileSiteKey,
@@ -44,9 +45,9 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     {
       status: 200,
       headers: {
+        ...buildApiCorsHeaders(context.request),
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'public, max-age=15, s-maxage=30, stale-while-revalidate=60',
-        'Access-Control-Allow-Origin': '*',
       },
     }
   );

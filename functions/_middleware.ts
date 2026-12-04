@@ -14,6 +14,7 @@ import {
   isIpBlockedInTable,
   recordRejectedRequest,
 } from './_lib/security.ts';
+import { buildApiCorsHeaders, resolveAllowedCorsOrigin } from './_lib/cors.ts';
 
 export interface MiddlewareContext {
   request: Request;
@@ -94,11 +95,11 @@ export async function onRequest(context: MiddlewareContext): Promise<Response> {
         {
           status: 403,
           headers: {
+            ...buildApiCorsHeaders(request),
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': 'no-store',
             'Retry-After': retryAfter,
             'X-Robots-Tag': 'noindex, nofollow',
-            'Access-Control-Allow-Origin': '*',
           },
         }
       );
@@ -174,6 +175,10 @@ export async function onRequest(context: MiddlewareContext): Promise<Response> {
   if (!isOgAsset && (isAdminPage || isAnyApi || isPreviewHost)) {
     const headers = new Headers(response.headers);
     headers.set('X-Robots-Tag', 'noindex, nofollow');
+    if (isAnyApi && headers.get('Access-Control-Allow-Origin') === '*') {
+      headers.set('Access-Control-Allow-Origin', resolveAllowedCorsOrigin(request));
+      headers.append('Vary', 'Origin');
+    }
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,

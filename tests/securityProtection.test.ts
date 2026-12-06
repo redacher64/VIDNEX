@@ -853,20 +853,20 @@ describe('VIDNEX Anti-Spam, Rate Limit, Turnstile, Filtering & Auto-Block Suite'
       IP_HASH_SALT: 'audit-salt-2026',
     };
 
-    // 6A. AdSlot.tsx has strict sandbox WITHOUT allow-same-origin
+    // 6A. AdSlot.tsx keeps sandbox restricting top-navigation/modals/forms while allowing Adsterra banner storage/origin
     const adSlotSrc = fs.readFileSync(
       path.join(process.cwd(), 'src/components/AdSlot.tsx'),
       'utf8'
     );
     assert.ok(
       adSlotSrc.includes(
-        'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"'
+        'sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"'
       ),
-      'AdSlot srcDoc iframe must set exact sandbox attribute'
+      'AdSlot srcDoc iframe must set exact sandbox attribute with allow-same-origin for Adsterra banners'
     );
     assert.ok(
-      !adSlotSrc.includes('allow-same-origin'),
-      'AdSlot srcDoc iframe must NOT include allow-same-origin'
+      !adSlotSrc.includes('allow-top-navigation'),
+      'AdSlot srcDoc iframe must NOT allow top-level navigation hijack'
     );
 
     // 6B. public/_headers includes HSTS + X-Frame-Options: DENY and no CSP

@@ -49,6 +49,7 @@ export interface AdminEnv {
   STORIES_ALLOW_MOCK?: string;
   VIDNEX_LOCAL_DEV?: string;
   CF_PAGES?: string;
+  TURNSTILE_ENABLED?: string;
   TURNSTILE_SECRET?: string;
   TURNSTILE_SECRET_KEY?: string;
   TURNSTILE_SITE_KEY?: string;

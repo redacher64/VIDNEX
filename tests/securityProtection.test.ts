@@ -224,11 +224,99 @@ describe('VIDNEX Anti-Spam, Rate Limit, Turnstile, Filtering & Auto-Block Suite'
     assert.ok(Number(fourth.headers.get('Retry-After')) >= 1);
   });
 
-  it('3. Turnstile re-enabled: invisible /api/turnstile-verify HMAC 45m cookie, <=5/min cookie pass, >5/min & suspect_ips escalation, and form verification', async () => {
+  it('3. Turnstile feature switch (TURNSTILE_ENABLED default "false", re-enables cleanly on "true"): bypasses captcha when off, enforces invisible 45m HMAC cookie & escalations when on', async () => {
     const db = createMemoryD1Database();
 
-    // Re-enabled by default (no TURNSTILE_FORCE_ENABLE needed)
+    // 3.0 Default (TURNSTILE_ENABLED unset or "false"): even with keys configured, Turnstile stays disabled
+    const envDisabledDefault = makeEnv(db, {
+      TURNSTILE_SECRET: 'turnstile-test-secret-key',
+      TURNSTILE_SITE_KEY: '0x4AAAAAAATestSiteKey',
+      TURNSTILE_HOSTNAMES: 'vidnex.space',
+    });
+    const envDisabledExplicit = makeEnv(db, {
+      TURNSTILE_ENABLED: 'false',
+      TURNSTILE_SECRET: 'turnstile-test-secret-key',
+      TURNSTILE_SITE_KEY: '0x4AAAAAAATestSiteKey',
+      TURNSTILE_HOSTNAMES: 'vidnex.space',
+    });
+
+    for (const offEnv of [envDisabledDefault, envDisabledExplicit]) {
+      const offCfgRes = await worker.fetch(
+        new Request('https://vidnex.space/api/public-config'),
+        offEnv
+      );
+      const offCfg: any = await offCfgRes.json();
+      assert.equal(offCfg.turnstile_enabled, false);
+      assert.equal(offCfg.turnstile_site_key, '');
+
+      const offVerifyRes = await worker.fetch(
+        new Request('https://vidnex.space/api/turnstile-verify', {
+          headers: { 'CF-Connecting-IP': '203.0.113.29', 'User-Agent': BROWSER_UA },
+        }),
+        offEnv
+      );
+      const offVerify: any = await offVerifyRes.json();
+      assert.equal(offVerify.enabled, false);
+      assert.equal(offVerify.verified, true);
+      assert.equal(offVerify.challengeRequired, false);
+    }
+
+    // With TURNSTILE_ENABLED off, /api/extract and /api/contact pass without any Turnstile token/cookie
+    const origFetchOff = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            code: 0,
+            data: {
+              title: 'No Captcha Video',
+              play: 'https://v16-webapp-prime.tiktok.com/video/tos/no-captcha.mp4',
+              cover: 'https://p16-sign.tiktokcdn-us.com/cover.jpg',
+              author: { unique_id: 'creator' },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+
+      const extractNoCaptchaRes = await worker.fetch(
+        new Request(
+          'https://vidnex.space/api/extract?url=https://www.tiktok.com/@tiktok/video/7106594312292453675',
+          {
+            headers: {
+              'CF-Connecting-IP': '203.0.113.29',
+              'User-Agent': BROWSER_UA,
+            },
+          }
+        ),
+        envDisabledDefault
+      );
+      assert.equal(extractNoCaptchaRes.status, 200);
+
+      const contactNoCaptchaRes = await worker.fetch(
+        new Request('https://vidnex.space/api/contact', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'CF-Connecting-IP': '203.0.113.29',
+            'User-Agent': BROWSER_UA,
+          },
+          body: JSON.stringify({
+            name: 'Alice',
+            email: 'alice@example.com',
+            subject: 'Question',
+            message: 'Message envoyé sans captcha quand TURNSTILE_ENABLED est false.',
+          }),
+        }),
+        envDisabledDefault
+      );
+      assert.equal(contactNoCaptchaRes.status, 200);
+    } finally {
+      globalThis.fetch = origFetchOff;
+    }
+
+    // Re-enabled by setting TURNSTILE_ENABLED="true"
     const env = makeEnv(db, {
+      TURNSTILE_ENABLED: 'true',
       TURNSTILE_SECRET: 'turnstile-test-secret-key',
       TURNSTILE_SITE_KEY: '0x4AAAAAAATestSiteKey',
       TURNSTILE_HOSTNAMES: 'vidnex.space',

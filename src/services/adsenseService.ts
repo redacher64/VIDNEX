@@ -31,9 +31,16 @@ export interface PublicConfig {
 }
 
 /**
- * Turnstile réactivé (mode invisible `interaction-only` + cookie signé HMAC 45 min).
+ * Interrupteur client Turnstile : désactivé par défaut (`TURNSTILE_ENABLED="false"` côté serveur).
+ * Le widget ne se charge que si `/api/public-config` renvoie `turnstile_enabled: true`
+ * (ou si `VITE_TURNSTILE_ENABLED="true"` est explicitement défini au build).
  */
-export const TURNSTILE_TEMPORARILY_DISABLED = false;
+export const TURNSTILE_TEMPORARILY_DISABLED = true;
+
+const BUILD_TURNSTILE_ENABLED =
+  String(import.meta.env?.VITE_TURNSTILE_ENABLED ?? '')
+    .trim()
+    .toLowerCase() === 'true';
 
 const BUILD_TURNSTILE_SITE_KEY = String(
   import.meta.env?.VITE_TURNSTILE_SITE_KEY ?? ''
@@ -51,12 +58,11 @@ const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
   ads_enabled: ENABLE_ADS,
   ads_adsterra_enabled: true,
   feature_stories: false,
-  turnstile_enabled: TURNSTILE_TEMPORARILY_DISABLED
-    ? false
-    : Boolean(BUILD_TURNSTILE_SITE_KEY),
-  turnstile_site_key: TURNSTILE_TEMPORARILY_DISABLED
-    ? ''
-    : BUILD_TURNSTILE_SITE_KEY,
+  turnstile_enabled: BUILD_TURNSTILE_ENABLED && Boolean(BUILD_TURNSTILE_SITE_KEY),
+  turnstile_site_key:
+    BUILD_TURNSTILE_ENABLED && BUILD_TURNSTILE_SITE_KEY
+      ? BUILD_TURNSTILE_SITE_KEY
+      : '',
 };
 
 let currentPublicConfig: PublicConfig = { ...DEFAULT_PUBLIC_CONFIG };
@@ -145,11 +151,10 @@ export async function fetchPublicConfig(): Promise<PublicConfig> {
     if (!res.ok) return currentPublicConfig;
     const data = await res.json();
     if (data && typeof data === 'object') {
-      const resolvedTurnstileEnabled = TURNSTILE_TEMPORARILY_DISABLED
-        ? false
-        : typeof data.turnstile_enabled === 'boolean'
-        ? data.turnstile_enabled
-        : Boolean(BUILD_TURNSTILE_SITE_KEY);
+      const resolvedTurnstileEnabled =
+        typeof data.turnstile_enabled === 'boolean'
+          ? data.turnstile_enabled
+          : false;
       const resolvedTurnstileSiteKey = !resolvedTurnstileEnabled
         ? ''
         : typeof data.turnstile_site_key === 'string' &&

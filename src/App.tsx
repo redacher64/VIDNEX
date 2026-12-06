@@ -261,6 +261,9 @@ export function App({ initialPath }: AppProps = {}) {
       !publicConfig.turnstile_enabled ||
       !publicConfig.turnstile_site_key
     ) {
+      setTurnstileChallengeVisible(false);
+      setTurnstileSessionVerified(true);
+      setTurnstileSessionChecked(false);
       return;
     }
     let cancelled = false;
@@ -562,7 +565,10 @@ export function App({ initialPath }: AppProps = {}) {
             ? err.message
             : getLocaleBundleSync(language).ui.errors.BLOCKED_BY_PLATFORM
         );
-        if (errCode === 'TURNSTILE_REQUIRED' || errCode === 'TURNSTILE_FAILED') {
+        if (
+          publicConfig.turnstile_enabled &&
+          (errCode === 'TURNSTILE_REQUIRED' || errCode === 'TURNSTILE_FAILED')
+        ) {
           setTurnstileSessionVerified(false);
           setTurnstileChallengeVisible(true);
           setTurnstileResetKey((k) => k + 1);
@@ -571,7 +577,7 @@ export function App({ initialPath }: AppProps = {}) {
         setIsExtracting(false);
       }
     },
-    [language]
+    [language, publicConfig.turnstile_enabled]
   );
 
   const handleCloseDrawer = useCallback(() => {

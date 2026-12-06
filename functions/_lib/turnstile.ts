@@ -30,13 +30,25 @@ interface SiteverifyPayload {
 }
 
 /**
- * Turnstile réactivé (mode invisible `interaction-only` + cookie signé HMAC 45 min).
+ * Interrupteur principal Turnstile contrôlé par la variable d'environnement `TURNSTILE_ENABLED` (défaut : "false").
+ * Passer `TURNSTILE_ENABLED="true"` pour réactiver Turnstile sans modifier le code.
  */
-export const TURNSTILE_TEMPORARILY_DISABLED = false;
+export const TURNSTILE_ENABLED_DEFAULT = 'false';
+export const TURNSTILE_TEMPORARILY_DISABLED = true;
+
+export function isTurnstileFeatureFlagEnabled(env?: AdminEnv): boolean {
+  const raw = String(
+    env?.TURNSTILE_ENABLED ??
+      env?.TURNSTILE_FORCE_ENABLE ??
+      TURNSTILE_ENABLED_DEFAULT
+  )
+    .trim()
+    .toLowerCase();
+  return raw === 'true' || raw === '1';
+}
 
 export function isTurnstileTemporarilyDisabled(env?: AdminEnv): boolean {
-  if (!TURNSTILE_TEMPORARILY_DISABLED) return false;
-  return String(env?.TURNSTILE_FORCE_ENABLE || '').trim().toLowerCase() !== 'true';
+  return !isTurnstileFeatureFlagEnabled(env);
 }
 
 export function getTurnstileSecret(env?: AdminEnv): string {
@@ -48,7 +60,7 @@ export function getTurnstileSiteKey(env?: AdminEnv): string {
 }
 
 export function isTurnstileEnabled(env?: AdminEnv): boolean {
-  if (isTurnstileTemporarilyDisabled(env)) return false;
+  if (!isTurnstileFeatureFlagEnabled(env)) return false;
   return Boolean(getTurnstileSecret(env) && getTurnstileSiteKey(env));
 }
 

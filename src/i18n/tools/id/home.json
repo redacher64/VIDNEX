@@ -1,171 +1,142 @@
 {
   "editorial": {
-    "heading": "Download video, foto, dan audio publik dari lima media sosial plus pemotong gambar lokal",
-    "subheading": "Satu kolom tempel pintar untuk TikTok, Instagram, X, Facebook, LinkedIn, dan grid gambar 3×3",
+    "heading": "Pusat alat web VIDNEX untuk simpan media publik dan olah audio atau grid di browser",
+    "subheading": "Deteksi tautan otomatis, streaming tanpa simpan di server, serta ekstraktor MP3/WAV dan pemotong grid lokal",
     "paragraphs": [
-      "VIDNEX adalah layanan web serbaguna untuk menganalisis dan menyimpan konten media sosial publik langsung dari browser tanpa login, aplikasi tambahan, atau ekstensi. Cukup tempel tautan publik pada kolom di atas, lalu mesin deteksi kami langsung mengenali platform asal sekaligus jenis kontennya, mulai dari video, Reel, slide foto, audio asli, hingga foto profil.",
-      "Dari satu halaman utama ini, Anda dapat mengakses pengunduh video TikTok tanpa watermark beserta audio aslinya, Instagram Reels dan carousel publik, video serta GIF X (Twitter) dan foto resolusi penuh, video dan Reels Facebook bersuara, serta foto profil pribadi LinkedIn. VIDNEX juga menyediakan alat Potong Gambar yang bekerja sepenuhnya di browser untuk membuat grid 3×3 Instagram tanpa mengunggah foto ke server.",
-      "Semua proses ekstraksi media publik berjalan secara streaming langsung ke perangkat Anda tanpa menyimpan salinan permanen video, foto, atau riwayat tautan di server kami. Begitu unduhan selesai dikirim ke browser, aliran media langsung dilepaskan.",
-      "Baik saat Anda membuka VIDNEX di iPhone, ponsel Android, maupun komputer Windows dan macOS, seluruh fitur dibatasi hanya untuk konten publik yang dapat diakses tanpa masuk akun dan menghormati hak cipta setiap kreator."
+      "VIDNEX menggabungkan pengunduh video, audio, dan foto publik dari lima media sosial — TikTok, Instagram, X (Twitter), Facebook, serta foto profil publik LinkedIn — bersama dua utilitas yang berjalan penuh di browser Anda: Video ke MP3 / WAV dan Potong Gambar.",
+      "Dirancang untuk kreator konten, pelaku UMKM, dan pengguna ponsel Android maupun iPhone di Indonesia, kolom utama di atas langsung mengenali domain dan jalur tautan publik termasuk link pendek seluler. Tidak ada registrasi akun, formulir email, atau ekstensi browser yang perlu dipasang.",
+      "Setiap video MP4, audio MP3 atau M4A terverifikasi, dan foto JPG diteruskan secara langsung ke perangkat Anda tanpa salinan tersimpan di server maupun riwayat pribadi. Untuk carousel Instagram atau slide foto TikTok, Anda dapat mencentang item tertentu lalu membungkusnya menjadi ZIP lokal di browser.",
+      "Ketika butuh mengambil potongan suara untuk editan video atau menyiapkan feed Instagram 3×3 tanpa mengirim bahan mentah ke internet, fitur Video ke MP3 / WAV dan Potong Gambar berjalan murni memakai Web Audio API, lamejs, serta HTML5 Canvas di memori perangkat."
     ],
-    "formatsTitle": "Ringkasan platform dan format di beranda VIDNEX",
+    "formatsTitle": "Semua modul yang tersedia di VIDNEX",
     "formatsList": [
-      "TikTok publik: video MP4 tanpa watermark (HD/SD), audio MP3/M4A terverifikasi, slide Photo Mode (ZIP lokal), dan foto profil",
-      "Instagram publik: Reels, video dan foto /p/, carousel campuran dengan kotak centang (ZIP lokal), serta avatar profil",
-      "X (Twitter) publik: video MP4 progresif (1080p–360p), GIF dalam format MP4 berulang, dan 1–4 foto resolusi ?name=orig",
-      "Facebook publik: video dan Reels bersuara dalam format MP4 HD/SD termasuk tautan pendek fb.watch",
-      "LinkedIn foto profil pribadi (/in/) hingga 10 MB serta Potong Gambar lokal 100% di browser (PNG, JPG, ZIP)"
+      "TikTok publik: video MP4 tanpa watermark (HD 1080p / SD 720p), audio MP3 atau M4A terverifikasi MIME, dan slide Photo Mode JPG atau ZIP",
+      "Instagram publik: Reels serta video feed MP4 bersuara, foto /p/ JPG, carousel dengan kotak centang, dan avatar profil publik",
+      "X (Twitter) publik: varian MP4 progresif urut bitrate, GIF animasi sebagai MP4 berulang, serta hingga 4 foto resolusi penuh",
+      "Facebook publik: video (/watch/, /videos/, fb.watch) dan Reels publik bersuara dalam kualitas MP4 HD maupun SD",
+      "LinkedIn publik: foto profil pribadi (/in/...) terverifikasi header biner plus unggah manual lokal bila muncul gerbang login",
+      "Video ke MP3 / WAV: konversi lokal MP4, MOV, dan WebM di browser dengan potong waveform, normalisasi suara, dan 128–320 kbps",
+      "Potong Gambar: pemotongan offline JPG, PNG, dan WebP menjadi grid 2×2, 3×3, 1×3, atau kustom hingga 10×10 beserta ZIP"
     ],
-    "limitsTitle": "Batasan akses dan platform yang tidak didukung",
-    "limitsText": "VIDNEX tidak mendukung YouTube, Snapchat, akun privat, postingan khusus teman, Story Instagram atau Facebook yang mewajibkan login, siaran langsung (Live), serta akun X terkunci. Tidak ada dinding login yang pernah dilewati."
+    "limitsTitle": "Khusus tautan publik dan pengecualian tegas",
+    "limitsText": "VIDNEX hanya memproses tautan publik yang dapat dibuka tanpa login. YouTube, Snapchat, akun privat, kiriman khusus teman, grup tertutup, siaran langsung, foto Facebook, dan Story terkunci login tidak didukung serta tidak pernah dibobol."
   },
   "howToSteps": [
     {
       "number": "01",
-      "title": "Salin tautan media publik",
-      "description": "Buka aplikasi atau situs web TikTok, Instagram, X, Facebook, atau LinkedIn, lalu ketuk Bagikan pada konten publik dan pilih Salin tautan.",
-      "codeHint": "TIKTOK · IG · X · FB · LINKEDIN"
+      "title": "Salin tautan publik atau buka alat lokal",
+      "description": "Pada postingan publik TikTok, Instagram, X, Facebook, atau profil LinkedIn publik, ketuk Bagikan → Salin tautan atau langsung buka menu Audio dan Grid.",
+      "codeHint": "TAUTAN PUBLIK · LOKAL"
     },
     {
       "number": "02",
-      "title": "Tempel di kotak utama VIDNEX",
-      "description": "Tempel tautan ke kolom di atas dan tekan tombol Download. VIDNEX otomatis mengikuti pengalihan tautan pendek dan memilih mesin platform yang tepat.",
-      "codeHint": "DETEKSI OTOMATIS PLATFORM"
+      "title": "Tempel di kotak utama di atas",
+      "description": "VIDNEX menelusuri tautan pendek resmi secara otomatis, mengenali platform asal, dan menampilkan hanya format file yang benar-benar tersedia di postingan itu.",
+      "codeHint": "DETEKSI AUTO · TANPA LOGIN"
     },
     {
       "number": "03",
-      "title": "Simpan format yang dibutuhkan",
-      "description": "Pilih tombol MP4 HD atau SD, audio MP3/M4A asli, foto JPG resolusi tinggi, atau paket ZIP lokal yang dirakit langsung di browser Anda.",
-      "codeHint": "STREAM LANGSUNG · ZIP LOKAL"
+      "title": "Simpan file atau ekstrak audio MP3",
+      "description": "Unduh MP4, JPG, atau ZIP lokal, maupun tekan tombol Ekstrak audio (MP3) di hasil video untuk memangkas dan mengubah suara menjadi MP3/WAV langsung di browser.",
+      "codeHint": "MP4 / MP3 / WAV / ZIP"
     }
   ],
   "formatsTable": {
-    "heading": "Tabel ringkasan alat VIDNEX dan format keluaran asli",
-    "subheading": "Kemampuan nyata dan format file yang dihasilkan untuk setiap platform yang didukung VIDNEX.",
-    "headers": [
-      "Platform / Alat",
-      "Format file keluar",
-      "Kemampuan dan batasan nyata"
-    ],
+    "heading": "Format hasil dan batas teknis tiap alat VIDNEX",
+    "subheading": "Gambaran jujur tentang file yang dihasilkan setiap modul beserta batasan kapasitasnya.",
+    "headers": ["Platform atau alat", "Format keluaran", "Perilaku dan batasan nyata"],
     "rows": [
-      [
-        "TikTok",
-        "MP4, MP3/M4A, JPG, ZIP",
-        "Video HD/SD tanpa watermark, audio terverifikasi MIME/HEAD, slide foto (maks 20 file / 100 MB ZIP), dan avatar."
-      ],
-      [
-        "Instagram",
-        "MP4, JPG, ZIP",
-        "Reels, video dan foto /p/, carousel campuran (maks 20 item / 100 MB), dan foto profil; Story butuh login."
-      ],
-      [
-        "X (Twitter)",
-        "MP4, JPG, PNG, ZIP",
-        "MP4 progresif urut bitrate tertinggi, GIF sebagai MP4, dan 1–4 foto ?name=orig; domain mirror ditolak."
-      ],
-      [
-        "Facebook",
-        "MP4 (HD dan SD)",
-        "Video publik, Reels, dan tautan pendek fb.watch bersuara; foto, Story, grup privat, dan Live dikecualikan."
-      ],
-      [
-        "LinkedIn",
-        "JPG",
-        "Khusus foto profil pribadi /in/ publik (maks 10 MB, media.licdn.com); tanpa halaman perusahaan atau video."
-      ],
-      [
-        "Potong Gambar",
-        "PNG, JPG, ZIP",
-        "100% lokal memakai HTML5 Canvas dan JSZip; preset 2×2, 3×3, 1×3, 3×1, dan kustom hingga 10×10."
-      ]
+      ["TikTok", "MP4, MP3 / M4A, JPG, ZIP", "Video publik 1080p HD atau 720p SD tanpa watermark sesuai sumber, audio cek MIME, hingga 20 slide dalam ZIP."],
+      ["Instagram", "MP4, JPG, ZIP", "Reels dan video bersuara, foto /p/ JPG, carousel pilih manual (maksimal 20 item / 100 MB ZIP), dan foto profil HD."],
+      ["X (Twitter)", "MP4, JPG / PNG, ZIP", "MP4 progresif terurut kualitas (tanpa HLS), GIF sebagai MP4 berulang, serta hingga 4 foto ukuran asli (?name=orig)."],
+      ["Facebook", "MP4 (HD / SD)", "Video publik dan Reels dengan audio sinkron; foto Facebook, grup privat, dan siaran Live menampilkan pemberitahuan jelas."],
+      ["LinkedIn", "JPG, PNG, WebP", "Hanya foto profil pribadi (/in/...) publik hingga 10 MB; tersedia fallback unggah lokal jika diminta masuk akun."],
+      ["Video ke MP3 / WAV", "MP3, WAV", "Dekode 100% di browser dari MP4, MOV, atau WebM (128–320 kbps MP3, 44,1/48 kHz WAV); batas 500 MB PC / 200 MB HP."],
+      ["Potong Gambar", "PNG, JPG, ZIP", "Pemotongan offline HTML5 Canvas + JSZip (input JPG, PNG, WebP, skala otomatis di atas 8000 px) hingga grid 10×10."]
     ]
   },
   "troubleshooting": {
-    "heading": "Masalah umum di beranda dan cara mengatasinya",
-    "subheading": "Lima kendala yang paling sering muncul saat menempel tautan media sosial dan langkah perbaikan cepatnya.",
+    "heading": "Cara mengatasi kendala tautan atau file hasil simpan",
+    "subheading": "Langkah cepat memeriksa postingan privat, tautan pendek seluler, folder File iOS, atau batas ukuran audio.",
+    "guideLink": {
+      "label": "Lokasi video hasil download di iPhone & iPad",
+      "href": "/id/blog/lokasi-video-hasil-download-iphone-aplikasi-file"
+    },
     "items": [
       {
-        "problem": "Tautan yang ditempel memunculkan pesan tidak didukung",
-        "solution": "Pastikan Anda tidak menyalin teks caption bersama tautan; tempel hanya alamat yang diawali https://. Selain itu, YouTube, Snapchat, dan domain mirror X seperti fxtwitter atau nitter memang tidak didukung."
+        "problem": "Muncul keterangan akun privat atau wajib login",
+        "solution": "Coba buka URL tersebut pada tab penyamaran tanpa masuk akun. Jika muncul ikon gembok atau permintaan login, konten tidak publik sehingga VIDNEX menghentikan proses."
       },
       {
-        "problem": "Muncul pesan akun privat atau perlu login",
-        "solution": "VIDNEX hanya memproses konten yang terbuka untuk umum tanpa masuk akun. Postingan dari akun privat, grup tertutup, kiriman khusus teman, dan Story Instagram atau Facebook yang terkunci login tidak dapat diunduh."
+        "problem": "Caption postingan ikut tersalin di depan link",
+        "solution": "Aplikasi ponsel kerap menyertakan judul atau tagar sebelum tautan vm.tiktok.com atau fb.watch. Hapus teks tambahan tersebut agar kotak input hanya menerima alamat mulai https://."
       },
       {
-        "problem": "Tautan pendek dari aplikasi seluler gagal diarahkan",
-        "solution": "Tautan pendek seperti vm.tiktok.com, fb.watch, t.co, atau /share/ terkadang kedaluwarsa. Buka tautan tersebut di browser terlebih dahulu, lalu salin alamat penuh dari bilah alamat browser dan coba lagi."
+        "problem": "Video MP4 yang tersimpan diputar tanpa suara",
+        "solution": "Pastikan postingan asli masih bersuara di platform sumber karena audio yang dibisukan hak cipta tidak dapat dipulihkan. Di ponsel, matikan mode senyap dan buka via Galeri."
       },
       {
-        "problem": "Video yang sudah diunduh tidak langsung muncul di Galeri iPhone",
-        "solution": "Di iOS, Safari menyimpan unduhan ke aplikasi File > Unduhan, bukan langsung ke Foto. Buka file MP4 dari aplikasi File, ketuk ikon Bagikan di pojok kiri bawah, lalu pilih Simpan Video."
+        "problem": "File unduhan tidak langsung terlihat di Foto iPhone",
+        "solution": "Safari menyimpan MP4, MP3, dan ZIP di aplikasi File > Unduhan bukan langsung ke Galeri Foto. Buka aplikasi File, ketuk video, lalu pilih Bagikan → Simpan Video."
       },
       {
-        "problem": "Pengunduhan ZIP untuk banyak foto berhenti di tengah jalan",
-        "solution": "Arsip ZIP dirakit langsung di memori browser dengan batas keamanan maksimal 20 file atau total 100 MB. Jika album lebih besar, centang sebagian foto terlebih dahulu lalu unduh dalam dua gelombang."
+        "problem": "Alat Video ke MP3 menolak ukuran video yang terlalu besar",
+        "solution": "Karena pemrosesan berjalan di RAM browser, batas ukuran ditetapkan 200 MB di HP dan 500 MB di komputer menggunakan file MP4 (AAC), MOV, atau WebM bersuara."
       }
-    ],
-    "guideLink": {
-      "label": "Baca panduan: Di Mana Video Hasil Download di iPhone & iPad Disimpan (Aplikasi File)",
-      "href": "/id/blog/lokasi-video-hasil-download-iphone-aplikasi-file"
-    }
+    ]
   },
   "whereToFind": {
-    "heading": "Di mana menemukan file hasil download di perangkat Anda",
-    "subheading": "Lokasi penyimpanan standar file MP4, audio, gambar, dan ZIP pada iPhone, Android, dan komputer.",
+    "heading": "Lokasi penyimpanan file di perangkat Anda",
+    "subheading": "Folder tujuan untuk video MP4, audio MP3/WAV, gambar JPG, dan arsip ZIP di tiap sistem.",
     "ios": {
-      "title": "iPhone dan iPad",
-      "steps": "Di Safari, ketuk ikon panah biru di bilah alamat lalu pilih Unduhan, atau buka aplikasi File > Unduhan. Untuk memindahkan video MP4 atau foto JPG ke aplikasi Foto, buka file tersebut, ketuk ikon Bagikan, lalu pilih Simpan Video atau Simpan Gambar. File ZIP cukup diketuk sekali untuk diekstrak."
+      "title": "iPhone dan iPad (Safari / Chrome)",
+      "steps": "Ketuk ikon panah biru di bilah Safari atau buka aplikasi File → Unduhan (Di iPhone Saya atau iCloud Drive). Gunakan Bagikan → Simpan Video untuk memindahkan MP4 ke Foto."
     },
     "android": {
-      "title": "Android",
-      "steps": "Chrome dan browser Android lainnya menyimpan video MP4, audio MP3/M4A, dan foto ke folder internal Download (Unduhan). Buka aplikasi File Saya atau album Download di Galeri untuk langsung memutar media. Untuk paket ZIP, ketuk file tersebut agar seluruh gambar diekstrak ke folder terpisah."
+      "title": "Android (Chrome, Firefox, Samsung Internet)",
+      "steps": "File MP4, MP3, WAV, dan JPG otomatis tersimpan di folder Download pada penyimpanan internal dan muncul di album Unduhan Galeri, sedangkan paket ZIP diekstrak lewat File Saya."
     },
     "desktop": {
-      "title": "Komputer (Windows / macOS)",
-      "steps": "Setiap file tersimpan di folder Downloads (Unduhan) bawaan sistem Anda. Tekan Ctrl+J di Windows atau Cmd+Shift+J di macOS pada jendela browser untuk melihat riwayat unduhan terbaru dan membuka folder tujuan. Arsip ZIP dapat diekstrak langsung menggunakan fitur bawaan sistem."
+      "title": "Komputer (Windows dan macOS)",
+      "steps": "Semua unduhan dan ekspor lokal tersimpan di folder Downloads sistem Anda. Tekan Ctrl+J pada Windows atau Cmd+Shift+J pada Mac untuk melihat daftar file dan membuka foldernya."
     }
   },
   "faqs": [
     {
-      "question": "Platform apa saja yang benar-benar didukung oleh VIDNEX?",
-      "answer": "VIDNEX saat ini mendukung lima platform media sosial publik ditambah satu alat pengeditan gambar lokal. Anda dapat mengunduh konten publik dari TikTok, Instagram, X (Twitter), Facebook, serta foto profil pribadi LinkedIn, sekaligus memotong gambar menjadi grid 3×3 atau ukuran kustom langsung di browser Anda."
+      "question": "Bisakah video hasil unduhan langsung diubah ke MP3 atau WAV tanpa upload ulang?",
+      "answer": "Bisa. Setelah berhasil memuat video publik dari TikTok, Instagram, X, atau Facebook, tekan tombol Ekstrak audio (MP3) untuk mengirim klip tersebut langsung ke alat Video ke MP3 di browser tanpa mengunggah ulang. Anda bisa memotong durasi, menormalkan volume, lalu mengekspor MP3 atau WAV."
     },
     {
-      "question": "Apakah saya harus memilih tab platform secara manual sebelum menempel tautan?",
-      "answer": "Tidak perlu, karena kolom utama di beranda VIDNEX secara otomatis menganalisis struktur tautan yang Anda tempel. Mesin kami mendeteksi platform asal, mengikuti tautan pendek resmi, dan membedakan jenis konten seperti video, Reel, carousel foto, atau foto profil sehingga tombol format yang tepat langsung ditampilkan."
+      "question": "Apakah file di Video ke MP3 dan Potong Gambar dikirim ke server VIDNEX?",
+      "answer": "Tidak pernah. Baik alat Video ke MP3 / WAV maupun Potong Gambar bekerja seratus persen di dalam memori perangkat Anda menggunakan Web Audio API, lamejs, dan HTML5 Canvas. Setelah halaman terbuka, file video pribadi, rekaman suara, maupun foto Anda tetap berada di ponsel atau komputer."
     },
     {
-      "question": "Apakah VIDNEX menyimpan video atau foto yang saya unduh di server?",
-      "answer": "Tidak, VIDNEX tidak menyimpan salinan permanen video, foto, atau audio pengguna di server kami dan tidak membangun arsip riwayat unduhan pribadi. Media publik dialirkan langsung menuju perangkat Anda saat diminta, sedangkan alat Potong Gambar memproses seluruh file secara lokal di memori browser tanpa pengunggahan."
+      "question": "Apakah VIDNEX menyimpan salinan media atau riwayat tautan pengguna?",
+      "answer": "Tidak. VIDNEX tidak mengarsipkan salinan permanen video, trek audio, ataupun gambar pada server serta tidak merekam riwayat pribadi aktivitas Anda. Aliran media publik diteruskan langsung saat diminta menuju browser Anda, sementara file ZIP dari carousel disusun secara lokal di memori perangkat Anda sendiri."
     },
     {
-      "question": "Bisakah saya mengunduh dari akun privat, YouTube, atau Snapchat?",
-      "answer": "Tidak bisa. VIDNEX hanya bekerja untuk konten publik yang dapat dibuka tanpa login di lima platform yang didukung. Akun privat, Story yang mewajibkan login, siaran langsung, serta tautan YouTube dan Snapchat dikecualikan secara tegas; sistem kami tidak pernah mencoba melewati dinding autentikasi platform mana pun."
+      "question": "Dapatkah VIDNEX mengunduh akun privat, YouTube, atau Snapchat?",
+      "answer": "Tidak. Layanan ini sengaja dibatasi hanya untuk postingan terbuka tanpa login di TikTok, Instagram, X, Facebook, dan foto profil publik LinkedIn. YouTube, Snapchat, akun privat, grup tertutup, siaran langsung, serta Story yang wajib masuk akun tidak didukung dan tidak pernah ditembus paksa."
     },
     {
-      "question": "Apakah penggunaan VIDNEX membutuhkan akun, aplikasi, atau ekstensi browser?",
-      "answer": "Tidak, seluruh alat di VIDNEX berjalan langsung di browser modern pada iPhone, Android, Windows, maupun macOS tanpa registrasi akun, kata sandi, atau pemasangan ekstensi tambahan. Anda cukup menyalin tautan publik yang ingin disimpan, menempelkannya pada kolom input, lalu memilih format file yang tersedia di layar."
+      "question": "Apakah saya perlu mendaftar akun atau memasang ekstensi browser?",
+      "answer": "Tidak dibutuhkan pendaftaran akun, alamat email, paket berbayar, ataupun ekstensi browser tambahan. Semua pengunduh dan utilitas lokal berjalan langsung melalui Safari, Chrome, Firefox, dan Edge pada ponsel, tablet, dan komputer, serta hanya mengingat pilihan bahasa dan tema gelap atau terang secara lokal."
     },
     {
-      "question": "Bagaimana aturan hak cipta untuk media yang saya simpan lewat VIDNEX?",
-      "answer": "Semua hak cipta atas video, audio, dan gambar tetap menjadi milik kreator atau pemegang hak aslinya. VIDNEX hanya menyediakan jembatan teknis untuk penyimpanan pribadi, dokumentasi, atau penggunaan yang diizinkan. Pastikan Anda selalu meminta izin pemilik konten sebelum mengunggah ulang atau memakainya secara komersial."
+      "question": "Mengapa carousel dibatasi 20 file dan alat audio dibatasi 200 atau 500 MB?",
+      "answer": "Karena penyusunan paket ZIP serta dekode suara berjalan langsung di dalam RAM browser pengguna, batas realistis mencegah tab tiba-tiba tertutup pada ponsel. Carousel maksimal memuat dua puluh item atau seratus megabyte, sedangkan Video ke MP3 membatasi dua ratus megabyte di HP dan lima ratus di komputer."
     }
   ],
   "relatedSection": {
-    "heading": "Buka halaman alat khusus untuk tiap platform",
-    "subheading": "Pelajari tabel format, solusi kendala, dan batasan teknis secara lengkap pada masing-masing alat.",
-    "toolKeys": [
-      "tiktok",
-      "instagram",
-      "split_image"
-    ],
-    "privacyLabel": "Kebijakan privasi dan pemrosesan tanpa penyimpanan",
-    "privacyDescription": "Pahami cara VIDNEX menangani tautan publik tanpa menyimpan media atau data akun Anda.",
+    "heading": "Alat lokal dan panduan bahasa Indonesia",
+    "subheading": "Buka langsung konverter audio atau pemotong grid maupun baca panduan langkah demi langkah.",
+    "toolKeys": ["video_to_mp3", "split_image", "tiktok"],
     "guideLink": {
-      "label": "Cara Simpan Video TikTok Tanpa Watermark dalam Format MP4 HD",
-      "description": "Pelajari cara menyimpan video TikTok publik tanpa watermark ke format MP4 di iPhone, Android, dan laptop, plus cara unduh audio MP3/M4A dan slide foto.",
+      "label": "Cara simpan video TikTok tanpa watermark",
+      "description": "Panduan lengkap memilih MP4 HD/SD, audio MP3/M4A asli, dan paket ZIP slide foto.",
       "href": "/id/blog/cara-simpan-video-tiktok-tanpa-watermark"
-    }
+    },
+    "privacyLabel": "Kebijakan Privasi & Tanpa Penyimpanan",
+    "privacyDescription": "Pelajari cara kerja streaming langsung, hash IP, dan pemrosesan lokal tanpa unggah file."
   }
 }

@@ -64,6 +64,20 @@ const TOOL_WORD_MINIMUMS = {
   video_to_mp3: 700,
 };
 
+const HOME_EDITORIAL_INTRO_MIN_WORDS = 150;
+const HOME_USEFUL_MIN_WORDS = 300;
+const TOOLS_HUB_MIN_WORDS = 400;
+const HOME_REQUIRED_TOOL_TARGETS = [
+  'tiktok',
+  'instagram',
+  'x',
+  'facebook',
+  'linkedin',
+  'split_image',
+  'video_to_mp3',
+  'tools_hub',
+];
+
 function fail(message) {
   console.error(`✗ [SEO Verification Failed] ${message}`);
   process.exit(1);
@@ -371,7 +385,9 @@ function main() {
   let newBlogArticlesVerified = 0;
   let legalPagesVerified = 0;
   let toolPagesVerified = 0;
+  let toolHubsVerified = 0;
   let footerPagesVerified = 0;
+  const homeAuditRows = [];
 
   for (const route of routes) {
     const filePath =
@@ -818,7 +834,92 @@ function main() {
         }
       }
 
+      if (route.pageKey === 'home') {
+        const editorialIntroHtml = extractTagContent(
+          mainHtml,
+          /<div\b[^>]*data-editorial-intro="true"[^>]*>([\s\S]*?)<\/div>/i
+        );
+        if (!editorialIntroHtml) {
+          fail(
+            `Home route ${route.path}: missing [data-editorial-intro="true"] container inside <main>`
+          );
+        }
+        const introBodyOnly = decodeHtmlEntities(
+          editorialIntroHtml
+            .replace(/<h2[\s\S]*?<\/h2>/gi, ' ')
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+        )
+          .replace(/\s+/g, ' ')
+          .trim();
+        const introWords = introBodyOnly ? introBodyOnly.split(/\s+/).length : 0;
+        if (introWords < HOME_EDITORIAL_INTRO_MIN_WORDS) {
+          fail(
+            `Home route ${route.path} (${route.locale}): editorial intro word count is ${introWords}, below required minimum ${HOME_EDITORIAL_INTRO_MIN_WORDS}`
+          );
+        }
+        if (mainWordCount < HOME_USEFUL_MIN_WORDS) {
+          fail(
+            `Home route ${route.path} (${route.locale}): useful word count is ${mainWordCount}, below required minimum ${HOME_USEFUL_MIN_WORDS}`
+          );
+        }
+
+        const mainHrefs = new Set();
+        const mainLinkRe = /<a\s+[^>]*href="(\/[^"#?]*)"/gi;
+        let mainLinkMatch;
+        while ((mainLinkMatch = mainLinkRe.exec(mainHtml)) !== null) {
+          mainHrefs.add(mainLinkMatch[1].replace(/\/+$/, '') || '/');
+        }
+        for (const targetToolKey of HOME_REQUIRED_TOOL_TARGETS) {
+          const expectedToolHref = getLocalizedPagePath(
+            route.locale,
+            targetToolKey
+          );
+          if (!mainHrefs.has(expectedToolHref)) {
+            fail(
+              `Home route ${route.path} (${route.locale}): <main> is missing internal link to tool "${targetToolKey}" ("${expectedToolHref}")`
+            );
+          }
+        }
+        homeAuditRows.push({
+          locale: route.locale,
+          path: route.path,
+          introWords,
+          mainWords: mainWordCount,
+          faqs: domQuestions.length,
+          toolsLinked: HOME_REQUIRED_TOOL_TARGETS.length,
+        });
+      }
+
       toolPagesVerified++;
+    }
+
+    // 5c-bis. Tools hub (/tools) minimum useful word verification (>= 400 words)
+    if (route.pageKey === 'tools_hub') {
+      const mainHtml = extractTagContent(
+        html,
+        /<main\b[^>]*>([\s\S]*?)<\/main>/i
+      );
+      if (!mainHtml) {
+        fail(`Tools hub ${route.path}: missing <main> container in pre-rendered HTML`);
+      }
+      const mainPlainText = decodeHtmlEntities(
+        mainHtml
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
+      const hubWordCount = mainPlainText ? mainPlainText.split(/\s+/).length : 0;
+      if (hubWordCount < TOOLS_HUB_MIN_WORDS) {
+        fail(
+          `Tools hub ${route.path} (${route.locale}): rendered <main> word count is ${hubWordCount}, below required minimum ${TOOLS_HUB_MIN_WORDS}`
+        );
+      }
+      toolHubsVerified++;
     }
 
     // 5d. Blog hub checks (all 10 locales): zero empty category filters & meta description strictly reflects published platforms
@@ -1433,7 +1534,15 @@ function main() {
     `  • ${legalPagesVerified}/50 legal pages verified (word minimums, AboutPage/ContactPage/WebPage + BreadcrumbList JSON-LD, 10-language reciprocal hreflang, scoped inline bundle)`
   );
   console.log(
-    `  • ${toolPagesVerified}/70 tool & home pages verified (rendered <main> word minimums, HTML <table>, 6-8 FAQs at 40-60w matching JSON-LD FAQPage 1:1, single-tool bundle isolation)`
+    `  • ${toolPagesVerified}/80 tool & home pages verified (rendered <main> word minimums, HTML <table>, 6-8 FAQs at 40-60w matching JSON-LD FAQPage 1:1, single-tool bundle isolation)`
+  );
+  console.log(
+    `  • ${toolHubsVerified}/10 /tools hubs verified (>= ${TOOLS_HUB_MIN_WORDS} rendered words)`
+  );
+  console.log(
+    `  • ${homeAuditRows.length}/10 homepages verified (intro >= ${HOME_EDITORIAL_INTRO_MIN_WORDS}w, <main> >= ${TOOL_WORD_MINIMUMS.home}w, 8/8 internal tool links): ${homeAuditRows
+      .map((r) => `${r.locale}[intro=${r.introWords}w,main=${r.mainWords}w]`)
+      .join(', ')}`
   );
   console.log(
     `  • ${footerPagesVerified}/${routes.length} page footers verified for strict same-locale legal links (0 cross-language redirects)`

@@ -1,171 +1,142 @@
 {
   "editorial": {
-    "heading": "Um só ambiente na web para baixar mídias públicas e dividir imagens localmente",
-    "subheading": "Detecção automática por URL, streaming sem armazenamento em servidor e corte em grade no navegador",
+    "heading": "Central VIDNEX para baixar mídias públicas e extrair áudio ou dividir fotos no navegador",
+    "subheading": "Detecção automática por link, streaming sem arquivo salvo no servidor e estúdios 100% locais",
     "paragraphs": [
-      "O VIDNEX reúne na mesma interface o download de vídeos, faixas de áudio e fotos públicas de cinco redes sociais — TikTok, Instagram, X (Twitter), Facebook e fotos de perfil públicas do LinkedIn — junto com uma ferramenta local para dividir imagens em grade. Ao colar qualquer link público compatível no campo central, o sistema identifica automaticamente a plataforma e o tipo exato de conteúdo sem exigir seleção manual.",
-      "Cada extração consulta sob demanda os metadados públicos disponíveis sem login e encaminha o arquivo MP4, o áudio MP3 ou M4A ou a imagem JPG diretamente para o seu aparelho. Não é necessário criar conta, informar e-mail nem instalar extensões, e nenhum arquivo fica arquivado nos servidores do VIDNEX. Em carrosséis e slides com várias imagens, o pacote ZIP é montado localmente no próprio navegador.",
-      "Para quem organiza perfis visuais, a ferramenta Dividir imagem roda totalmente no navegador com HTML5 Canvas e JSZip: suas artes permanecem apenas no seu celular ou computador ao montar grades 3×3 ou carrosséis panorâmicos 1×3."
+      "O VIDNEX reúne no mesmo endereço web o download de vídeos, faixas de áudio e fotos públicas de cinco redes sociais — TikTok, Instagram, X (Twitter), Facebook e foto de perfil pública do LinkedIn — junto com duas ferramentas que rodam direto no seu navegador: Vídeo para MP3 / WAV e Dividir imagem.",
+      "Para quem cria conteúdo, edita Reels ou gerencia perfis no Brasil e em Portugal pelo celular ou computador, basta colar uma URL pública na barra acima. O sistema segue links curtos móveis automaticamente e ativa o extrator certo sem exigir cadastro nem troca manual de abas.",
+      "Os arquivos MP4, áudios MP3 ou M4A e imagens JPG vêm por streaming sob demanda direto para a pasta de downloads do seu aparelho, sem cópia arquivada nos servidores do VIDNEX. Em carrosséis do Instagram e slides do TikTok, você escolhe os itens em grade e gera o ZIP ali mesmo no navegador.",
+      "Já para cortar trilhas sonoras de edição ou montar mosaicos 3×3 sem expor material inédito, os módulos Vídeo para MP3 / WAV e Dividir imagem processam tudo em memória local via Web Audio API, lamejs e HTML5 Canvas sem enviar nenhum arquivo para fora do aparelho."
     ],
-    "formatsTitle": "O que o VIDNEX oferece na prática",
+    "formatsTitle": "O que você encontra no VIDNEX",
     "formatsList": [
-      "TikTok: vídeos públicos em MP4 sem marca d'água (HD 1080p / SD 720p), áudio real MP3 ou M4A, slides Photo Mode em JPG ou ZIP e avatar público",
-      "Instagram: Reels e vídeos /p/ ou /tv/ em MP4 com som, publicações de foto JPG, carrosséis com caixas de seleção e ZIP local, fotos de perfil públicas",
-      "X (Twitter): variantes progressivas MP4 ordenadas por bitrate, GIFs animados salvos como MP4 em loop e até 4 fotos na resolução original",
-      "Facebook: vídeos públicos (/watch/, /videos/, fb.watch) e Reels públicos (/reel/) em MP4 HD ou SD com áudio sincronizado",
-      "LinkedIn: foto de perfil pessoal pública (/in/...) validada por assinatura binária, mais envio manual local em caso de tela de login",
-      "Dividir imagem: corte 100% local de JPG, PNG e WebP em grades 2×2, 3×3, 1×3, 3×1 ou personalizadas até 10×10 com Ordem Instagram e ZIP"
+      "TikTok público: vídeos MP4 sem marca d'água (HD 1080p / SD 720p), áudio real MP3 ou M4A verificado e slides Photo Mode em JPG ou ZIP",
+      "Instagram público: Reels e vídeos do feed em MP4 com som, fotos avulsas JPG, carrosséis com caixas de seleção e avatar público HD",
+      "X (Twitter) público: fluxos progressivos MP4 ordenados por qualidade, GIFs salvos em MP4 em loop e até 4 fotos na resolução original",
+      "Facebook público: vídeos (/watch/, /videos/, fb.watch) e Reels públicos em MP4 HD ou SD com áudio sincronizado",
+      "LinkedIn público: foto pessoal (/in/...) validada por assinatura binária, além de envio manual local caso apareça tela de login",
+      "Vídeo para MP3 / WAV: extração 100% local a partir de MP4, MOV ou WebM com corte por forma de onda, normalização e bitrate 128–320 kbps",
+      "Dividir imagem: recorte offline de JPG, PNG e WebP em grades 2×2, 3×3, 1×3 ou personalizadas até 10×10 com Ordem Instagram e ZIP"
     ],
-    "limitsTitle": "Escopo público e exclusões transparentes",
-    "limitsText": "O VIDNEX atende exclusivamente publicações públicas abertas sem autenticação. YouTube, Snapchat, contas privadas, grupos fechados, transmissões ao vivo, fotos do Facebook e stories que exigem login não são suportados e nenhuma barreira de acesso é contornada."
+    "limitsTitle": "Conteúdo público e limites claros",
+    "limitsText": "O VIDNEX atende exclusivamente links abertos que qualquer visitante acessa sem entrar em conta. YouTube, Snapchat, perfis privados, grupos fechados, lives, fotos do Facebook e stories protegidos ficam fora do serviço e nenhuma barreira de login é contornada."
   },
   "howToSteps": [
     {
       "number": "01",
-      "title": "Copie o link público original",
-      "description": "No TikTok, Instagram, X, Facebook ou perfil público do LinkedIn, toque em Compartilhar e copie a URL completa ou o link curto oficial.",
-      "codeHint": "URL PÚBLICA · LINK CURTO"
+      "title": "Copie o link público ou abra um estúdio local",
+      "description": "Em publicações abertas do TikTok, Instagram, X, Facebook ou perfil público do LinkedIn, toque em Compartilhar → Copiar link ou abra direto os módulos de Áudio e Grade.",
+      "codeHint": "URL PÚBLICA · ESTÚDIO LOCAL"
     },
     {
       "number": "02",
-      "title": "Cole no campo universal acima",
-      "description": "Cole o endereço: o VIDNEX reconhece automaticamente a plataforma e o tipo de mídia (vídeo, Reel, carrossel, foto ou perfil) sem etapas extras.",
-      "codeHint": "DETECÇÃO AUTO · SEM CONTA"
+      "title": "Cole na barra universal do topo",
+      "description": "O detector lê o domínio e o caminho exato, acompanha links curtos oficiais de aplicativo e prepara somente os formatos existentes naquela postagem.",
+      "codeHint": "ROTA AUTOMÁTICA · SEM CONTA"
     },
     {
       "number": "03",
-      "title": "Escolha o formato e baixe",
-      "description": "Selecione a qualidade MP4, a faixa de áudio original ou as imagens desejadas e salve item por item ou em um arquivo ZIP local.",
-      "codeHint": "MP4 / MP3 / JPG / ZIP"
+      "title": "Salve o arquivo ou extraia o áudio",
+      "description": "Baixe o MP4 HD/SD, selecione fotos do carrossel em ZIP ou clique em Extrair áudio (MP3) para cortar e converter direto no navegador sem reenviar o vídeo.",
+      "codeHint": "MP4 / MP3 / WAV / ZIP"
     }
   ],
   "formatsTable": {
-    "heading": "Formatos e qualidades suportados por ferramenta",
-    "subheading": "Visão direta dos arquivos realmente gerados por cada módulo do VIDNEX a partir de fontes públicas.",
-    "headers": [
-      "Plataforma ou ferramenta",
-      "Formatos de saída",
-      "Qualidade e comportamento real"
-    ],
+    "heading": "Formatos de saída e limites reais por ferramenta",
+    "subheading": "Comparativo objetivo do que cada módulo entrega no navegador e no servidor.",
+    "headers": ["Plataforma ou ferramenta", "Formatos gerados", "Comportamento e limites reais"],
     "rows": [
-      [
-        "TikTok",
-        "MP4, MP3 / M4A, JPG, ZIP",
-        "Vídeo público 1080p HD ou 720p SD sem marca d'água conforme a fonte; áudio validado por MIME; slides até 20 fotos em ZIP local."
-      ],
-      [
-        "Instagram",
-        "MP4, JPG, ZIP",
-        "Reels e vídeos públicos com som, fotos /p/ em JPG, carrosséis selecionáveis (máx. 20 itens / 100 MB ZIP) e avatares públicos HD."
-      ],
-      [
-        "X (Twitter)",
-        "MP4, JPG / PNG, ZIP",
-        "Fluxos progressivos MP4 ordenados por qualidade (sem HLS), GIFs em MP4 e até 4 fotos no tamanho original (?name=orig)."
-      ],
-      [
-        "Facebook",
-        "MP4 (HD / SD)",
-        "Vídeos públicos (/watch/, /videos/, fb.watch) e Reels públicos com áudio; fotos e stories fechados exibem aviso claro."
-      ],
-      [
-        "LinkedIn",
-        "JPG, PNG, WebP",
-        "Apenas foto de perfil pessoal pública (/in/...) até 10 MB validada por magic bytes; modo manual local quando há muro de login."
-      ],
-      [
-        "Dividir imagem",
-        "PNG, JPG, ZIP",
-        "Corte local via HTML5 Canvas e JSZip (entrada JPG/PNG/WebP, redução automática acima de 8000 px) e grades até 10×10."
-      ]
+      ["TikTok", "MP4, MP3 / M4A, JPG, ZIP", "Vídeo público 1080p HD ou 720p SD sem marca d'água conforme a fonte, áudio conferido por MIME e slides até 20 fotos em ZIP."],
+      ["Instagram", "MP4, JPG, ZIP", "Reels e vídeos com som, fotos /p/ em JPG, carrosséis selecionáveis (máximo 20 arquivos / 100 MB ZIP) e avatar público."],
+      ["X (Twitter)", "MP4, JPG / PNG, ZIP", "MP4 progressivo por bitrate (sem HLS), GIF convertido em MP4 e até 4 fotos no tamanho original (?name=orig)."],
+      ["Facebook", "MP4 (HD / SD)", "Vídeos públicos e Reels com trilha sonora ; fotos do Facebook, grupos fechados e transmissões ao vivo exibem aviso."],
+      ["LinkedIn", "JPG, PNG, WebP", "Apenas foto de perfil pessoal pública (/in/...) até 10 MB; alternativa manual local se o LinkedIn pedir login."],
+      ["Vídeo para MP3 / WAV", "MP3, WAV", "Conversão no navegador a partir de MP4, MOV ou WebM (128–320 kbps e WAV 44,1/48 kHz); limite de 500 MB no PC e 200 MB no celular."],
+      ["Dividir imagem", "PNG, JPG, ZIP", "Recorte local HTML5 Canvas + JSZip (JPG, PNG, WebP, redução acima de 8000 px) e grades até 10×10 com Ordem Instagram."]
     ]
   },
   "troubleshooting": {
-    "heading": "Problemas comuns e soluções práticas",
-    "subheading": "Principais motivos pelos quais um link público pode falhar ou um arquivo não aparecer na galeria.",
+    "heading": "Como resolver falhas comuns no download ou no áudio",
+    "subheading": "Ajustes rápidos para links encurtados, contas bloqueadas, Safari no iPhone e limites de arquivo.",
+    "guideLink": {
+      "label": "Onde ficam os vídeos baixados no iPhone",
+      "href": "/pt/blog/onde-ficam-videos-baixados-iphone-arquivos"
+    },
     "items": [
       {
-        "problem": "Aviso de conteúdo privado ou login obrigatório",
-        "solution": "Teste o endereço em uma aba anônima sem conta conectada. Se a plataforma exibir cadeado ou exigir login, a publicação não é pública e o VIDNEX não contorna essa restrição."
+        "problem": "Aviso de conta privada ou exigência de login",
+        "solution": "Teste o link em uma janela anônima sem conta conectada. Se a plataforma exibir cadeado ou pedir senha, a mídia não é pública e o VIDNEX não realiza extração."
       },
       {
-        "problem": "Link curto expirado ou colado com legenda junto",
-        "solution": "Aplicativos móveis muitas vezes copiam a descrição junto com links vm.tiktok.com, fb.watch ou /share/. Cole apenas a URL limpa iniciada por https://."
+        "problem": "Legenda copiada junto com o link curto",
+        "solution": "Ao compartilhar no celular, o app costuma copiar frases antes de vm.tiktok.com ou fb.watch. Deixe apenas o endereço limpo iniciado por https:// na caixa de busca."
       },
       {
-        "problem": "Vídeo baixado reproduz sem áudio",
-        "solution": "Confirme se o vídeo original ainda tem som na plataforma de origem, pois faixas silenciadas por direitos autorais não podem ser recuperadas. No celular, verifique o modo silencioso e teste no player nativo."
+        "problem": "Vídeo salvo reproduz sem som",
+        "solution": "Confirme se a postagem original ainda possui áudio ativo na rede, pois faixas silenciadas por direitos autorais não podem ser recuperadas. No celular, verifique o volume e abra na Galeria."
       },
       {
-        "problem": "Arquivo não aparece no app Fotos do iPhone",
-        "solution": "O Safari salva arquivos MP4 e ZIP no app Arquivos da Apple dentro de Downloads. Abra Arquivos > Downloads, toque no vídeo e escolha Compartilhar > Salvar Vídeo."
+        "problem": "Arquivo MP4 não aparece no app Fotos do iPhone",
+        "solution": "O Safari envia downloads MP4 e ZIP para Arquivos > Downloads. Abra o app Arquivos da Apple, toque no vídeo e escolha Compartilhar → Salvar Vídeo para levar ao rolo da câmera."
       },
       {
-        "problem": "Limite temporário de solicitações atingido",
-        "solution": "Para proteger a estabilidade do serviço contra abusos automatizados, existe um controle por intervalo curto. Aguarde alguns instantes antes de enviar outro link público."
+        "problem": "Conversor Vídeo para MP3 recusa vídeo grande",
+        "solution": "Como a decodificação via Web Audio API usa a memória do navegador, há limite de 200 MB em smartphones e 500 MB em computadores, aceitando MP4 (AAC), MOV ou WebM com trilha de som."
       }
-    ],
-    "guideLink": {
-      "label": "Ler guia: Onde ficam os vídeos baixados no iPhone e iPad (app Arquivos)",
-      "href": "/pt/blog/onde-ficam-videos-baixados-iphone-arquivos"
-    }
+    ]
   },
   "whereToFind": {
-    "heading": "Onde encontrar seus arquivos baixados",
-    "subheading": "Pastas padrão no iPhone, Android e computador para arquivos individuais e pacotes ZIP.",
+    "heading": "Onde localizar seus arquivos após salvar",
+    "subheading": "Caminho padrão no iOS, Android e desktop para vídeos avulsos, faixas MP3/WAV e pacotes ZIP.",
     "ios": {
       "title": "iPhone e iPad (Safari / Chrome)",
-      "steps": "Toque no ícone de downloads na barra do Safari ou abra o app Arquivos e entre em Downloads (No Meu iPhone ou iCloud Drive). Para levar um MP4 ou JPG para Fotos, abra o arquivo, toque em Compartilhar e selecione Salvar Vídeo ou Salvar Imagem. Um toque no ZIP descompacta tudo na pasta."
+      "steps": "Toque no ícone de download na barra do Safari ou abra o app Arquivos e acesse Downloads (No Meu iPhone ou iCloud Drive). Use Compartilhar → Salvar Vídeo para enviar um MP4 para o app Fotos."
     },
     "android": {
       "title": "Android (Chrome, Firefox, Samsung Internet)",
-      "steps": "Vídeos MP4, áudios MP3/M4A e fotos são salvos na pasta Download do armazenamento interno e costumam aparecer logo na Galeria ou no Google Fotos. Para carrosséis em ZIP, abra o gerenciador Arquivos ou Meus Arquivos e toque em Extrair."
+      "steps": "Vídeos MP4, áudios MP3/WAV e fotos ficam salvos na pasta Download do armazenamento interno e aparecem no álbum Downloads da Galeria. Arquivos ZIP podem ser extraídos em Meus Arquivos."
     },
     "desktop": {
       "title": "Computador (Windows e macOS)",
-      "steps": "O navegador envia todos os arquivos para a pasta Downloads padrão do sistema. Use Ctrl+J no Windows ou Cmd+Shift+J no macOS para abrir o histórico recente e localizar o arquivo. Clique duas vezes ou escolha Extrair Tudo nos arquivos ZIP."
+      "steps": "O navegador salva downloads e exportações locais na pasta Downloads do sistema. Pressione Ctrl+J no Windows ou Cmd+Shift+J no Mac para abrir o histórico e ir direto à pasta."
     }
   },
   "faqs": [
     {
-      "question": "Como o VIDNEX escolhe a ferramenta certa quando colo um link?",
-      "answer": "Assim que você cola um endereço na barra principal, o detector analisa o domínio e o caminho exato da URL para reconhecer automaticamente a plataforma e o tipo de mídia. Não é preciso selecionar nenhuma aba antes, pois o motor segue sempre exclusivamente o link público colado."
+      "question": "Posso extrair MP3 ou WAV logo depois de baixar um vídeo público?",
+      "answer": "Sim. Ao finalizar a extração de um vídeo público do TikTok, Instagram, X ou Facebook, o VIDNEX exibe o botão Extrair áudio (MP3) para enviar o clipe direto ao estúdio local sem novo upload. Você pode aparar início e fim na onda sonora e salvar em MP3 ou WAV."
     },
     {
-      "question": "O VIDNEX armazena meus vídeos, fotos ou histórico de links?",
-      "answer": "Não, o VIDNEX não guarda cópias permanentes dos vídeos, faixas de áudio nem imagens que você baixa. Os fluxos públicos passam em streaming direto para o seu navegador sob demanda, enquanto arquivos ZIP de carrosséis e peças do Dividir imagem são montados localmente na memória do seu aparelho."
+      "question": "As ferramentas Vídeo para MP3 e Dividir imagem enviam arquivos ao servidor?",
+      "answer": "Nunca. Tanto Vídeo para MP3 / WAV quanto Dividir imagem executam todo o processamento na memória do próprio navegador usando Web Audio API, lamejs e HTML5 Canvas. Depois que a página carrega, seus vídeos, trilhas sonoras e imagens pessoais permanecem integralmente dentro do seu computador ou celular."
     },
     {
-      "question": "Posso baixar conteúdo de contas privadas ou stories protegidos?",
-      "answer": "Não, o VIDNEX funciona somente com publicações públicas acessíveis sem login. Contas privadas, grupos fechados do Facebook, publicações com restrição de idade e stories que exigem sessão autenticada exibem uma mensagem explicativa, pois nosso serviço nunca tenta contornar controles de privacidade ou telas de login."
+      "question": "O VIDNEX guarda cópias dos vídeos baixados ou histórico de links?",
+      "answer": "Não. O VIDNEX não armazena cópias permanentes de vídeos, faixas de áudio nem fotos nos servidores e não cria histórico pessoal de uso. Os fluxos públicos são repassados sob demanda para o seu navegador enquanto arquivos ZIP de carrosséis são montados localmente na memória do aparelho."
     },
     {
-      "question": "Por que o YouTube e o Snapchat não estão disponíveis no VIDNEX?",
-      "answer": "O VIDNEX concentra seu desenvolvimento em cinco redes públicas definidas — TikTok, Instagram, X, Facebook e fotos de perfil públicas do LinkedIn — além da ferramenta local Dividir imagem. YouTube e Snapchat ficam fora do escopo para manter um serviço transparente, leve e com regras claras."
+      "question": "É possível baixar de contas privadas, stories fechados ou do YouTube?",
+      "answer": "Não. O VIDNEX trabalha somente com publicações públicas visíveis sem login em TikTok, Instagram, X, Facebook e fotos pessoais do LinkedIn. YouTube, Snapchat, contas privadas, grupos fechados e stories que exigem sessão autenticada ficam de fora e nenhuma barreira de acesso ou privacidade é contornada."
     },
     {
-      "question": "Preciso criar uma conta ou instalar extensão no navegador?",
-      "answer": "Nenhum cadastro, endereço de e-mail, aplicativo adicional ou extensão de navegador é exigido. Todas as ferramentas rodam diretamente no Safari, Chrome, Firefox ou Edge em celular, tablet e computador, salvando apenas suas preferências locais de idioma e tema claro ou escuro no armazenamento do próprio navegador."
+      "question": "Preciso criar conta, informar e-mail ou instalar extensão?",
+      "answer": "Nenhum cadastro, assinatura paga, aplicativo extra ou extensão de navegador é necessário. Todas as funções rodam diretamente no Safari, Chrome, Firefox e Edge em celulares, tablets e computadores, guardando apenas suas preferências locais de idioma e tema claro ou escuro no próprio armazenamento do navegador."
     },
     {
-      "question": "Como funciona o download de carrosséis e slides com várias fotos?",
-      "answer": "Quando um link público do TikTok Photo Mode, Instagram ou X reúne várias fotos ou vídeos, o VIDNEX exibe uma grade de pré-visualização com caixas de seleção. Você pode baixar cada arquivo isoladamente com um clique ou agrupar até vinte itens em um arquivo ZIP criado no navegador."
+      "question": "Por que existem limites de 20 itens no ZIP e 200 ou 500 MB no áudio?",
+      "answer": "Como a criação de pacotes ZIP e a decodificação de áudio acontecem diretamente na memória RAM do navegador, limites claros evitam travamentos e fechamento de abas. Carrosséis permitem até vinte itens ou cem megabytes por ZIP, enquanto Vídeo para MP3 aceita duzentos megabytes no celular e quinhentos no computador."
     }
   ],
   "relatedSection": {
-    "heading": "Ferramentas dedicadas e privacidade",
-    "subheading": "Abra diretamente cada módulo especializado ou consulte como o VIDNEX protege seus dados.",
-    "toolKeys": [
-      "tiktok",
-      "instagram",
-      "split_image"
-    ],
-    "privacyLabel": "Política de Privacidade do VIDNEX",
-    "privacyDescription": "Detalhes completos sobre streaming sem armazenamento, hash de IP e processamento local.",
+    "heading": "Ferramentas do navegador e guia principal",
+    "subheading": "Acesse direto os estúdios locais ou confira o tutorial completo em português.",
+    "toolKeys": ["video_to_mp3", "split_image", "tiktok"],
     "guideLink": {
-      "label": "Como salvar vídeo do TikTok sem marca d’água em MP4 passo a passo",
-      "description": "Veja como salvar vídeos públicos do TikTok sem marca d’água em MP4 no iPhone, Android ou computador, extrair áudio MP3/M4A e baixar carrosséis de fotos.",
+      "label": "Guia: salvar vídeo do TikTok sem marca d'água",
+      "description": "Passo a passo em MP4 HD/SD, áudio MP3/M4A e download de slides Photo Mode sem instalar apps.",
       "href": "/pt/blog/salvar-video-tiktok-sem-marca-dagua"
-    }
+    },
+    "privacyLabel": "Política de Privacidade do VIDNEX",
+    "privacyDescription": "Streaming sem retenção de mídia, IP protegido por hash e processamento local sem envio."
   }
 }

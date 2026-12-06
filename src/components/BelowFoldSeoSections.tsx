@@ -18,7 +18,10 @@ import {
   getLocaleBundleSync,
   getToolContentSync,
 } from '../i18n/localeLoader.ts';
+import { getToolsHubContent } from '../data/toolsRegistry.ts';
 import { isPlatformSupported } from '../utils/urlDetector.ts';
+import { getSplitImageContent } from '../utils/splitImageLogic.ts';
+import { getVideoToMp3Content } from '../utils/videoToMp3Logic.ts';
 import { AdSlot } from './AdSlot.tsx';
 import { PlatformIcon } from './icons/PlatformIcons.tsx';
 import { ToolRichSections } from './ToolRichSections.tsx';
@@ -271,7 +274,7 @@ export const BelowFoldSeoSections: React.FC<BelowFoldSeoSectionsProps> = ({
         >
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              <div className="lg:col-span-7 space-y-4">
+              <div data-editorial-intro="true" className="lg:col-span-7 space-y-4">
                 <h2
                   id="editorial-heading"
                   className="font-display text-2xl sm:text-3xl font-bold text-[#1f130b] dark:text-[#fffaf5]"
@@ -409,6 +412,82 @@ export const BelowFoldSeoSections: React.FC<BelowFoldSeoSectionsProps> = ({
               );
             })}
           </div>
+
+          {pageKey === 'home' && (() => {
+            const videoMeta = getVideoToMp3Content(language);
+            const splitMeta = getSplitImageContent(language);
+            const hubMeta = getToolsHubContent(language);
+            const homeExtraTools: Array<{
+              key: 'video_to_mp3' | 'split_image' | 'tools_hub';
+              badge: string;
+              tag: string;
+              title: string;
+              subtitle: string;
+              cta: string;
+            }> = [
+              {
+                key: 'video_to_mp3',
+                badge: videoMeta.breadcrumbLabel,
+                tag: 'MP3 / WAV',
+                title: videoMeta.h1,
+                subtitle: videoMeta.subtitle,
+                cta: t.openToolCta,
+              },
+              {
+                key: 'split_image',
+                badge: splitMeta.breadcrumbLabel,
+                tag: 'PNG / JPG / ZIP',
+                title: splitMeta.h1,
+                subtitle: splitMeta.subtitle,
+                cta: t.openToolCta,
+              },
+              {
+                key: 'tools_hub',
+                badge: hubMeta.breadcrumbLabel,
+                tag: hubMeta.localBadge,
+                title: hubMeta.h1,
+                subtitle: hubMeta.subtitle,
+                cta: hubMeta.openToolCta,
+              },
+            ];
+
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-4">
+                {homeExtraTools.map((toolItem) => (
+                  <a
+                    key={toolItem.key}
+                    href={getLocalizedPagePath(language, toolItem.key)}
+                    onClick={(e) => handlePageSelect(e, toolItem.key)}
+                    className="p-5 rounded-2xl border transition-all duration-300 flex flex-col justify-between group bg-white/90 dark:bg-[#1c140e]/90 border-orange-200/80 dark:border-orange-900/60 shadow-card-warm hover:shadow-orange-glow hover:border-orange-400"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-3">
+                        <span className="font-display text-sm font-bold text-[#1f130b] dark:text-[#fffaf5]">
+                          {toolItem.badge}
+                        </span>
+                        <span className="font-mono text-[10px] font-bold text-orange-700 dark:text-amber-400 uppercase shrink-0">
+                          {toolItem.tag}
+                        </span>
+                      </div>
+                      <h3 className="font-display text-base font-bold text-[#1f130b] dark:text-[#fffaf5] mb-1.5">
+                        {toolItem.title}
+                      </h3>
+                      <p className="text-sm text-[#6c4e40] dark:text-orange-200/80 line-clamp-2 leading-relaxed mb-4">
+                        {toolItem.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-orange-100 dark:border-orange-900/40 flex items-center justify-between font-mono text-xs text-orange-900/75 dark:text-orange-200/75">
+                      <span>{toolItem.cta}</span>
+                      <span className="text-orange-600 dark:text-amber-400 font-bold rtl:rotate-180">
+                        →
+                      </span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       </section>
 

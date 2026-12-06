@@ -108,6 +108,9 @@ async function wrapDownloadUrl(
     backupUrl?: string;
     sourceUrl?: string;
     story?: boolean;
+    contentKind?: string | null;
+    engineFn?: string | null;
+    engineStage?: string | null;
     env?: AdminEnv;
   }
 ): Promise<string> {
@@ -120,6 +123,9 @@ async function wrapDownloadUrl(
       backupUrl: options?.backupUrl,
       sourceUrl: options?.sourceUrl,
       story: options?.story,
+      contentKind: options?.contentKind,
+      engineFn: options?.engineFn,
+      engineStage: options?.engineStage,
     },
     options?.env
   );
@@ -1147,6 +1153,9 @@ async function runExtractionPipeline(params: {
           cookie: itemCookie,
           backupUrl: item.backupUrl,
           sourceUrl: detection.cleanUrl,
+          contentKind: contentKind || item.kind || null,
+          engineFn,
+          engineStage: result.engineStage || result.stage || defaultStage,
           env,
         }),
       ]);

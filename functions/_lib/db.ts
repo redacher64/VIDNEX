@@ -108,6 +108,9 @@ const D1_BOOTSTRAP_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS request_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, platform TEXT NOT NULL, status TEXT NOT NULL, error_code TEXT, duration_ms INTEGER NOT NULL, ip_hash TEXT NOT NULL, engine_stage TEXT, http_status INTEGER, content_kind TEXT, engine_fn TEXT, error_message TEXT, source_domain TEXT, country TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_request_log_ts ON request_log(ts)`,
   `CREATE INDEX IF NOT EXISTS idx_request_log_status_ts ON request_log(status, ts DESC)`,
+  `CREATE TABLE IF NOT EXISTS success_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, platform TEXT NOT NULL, content_kind TEXT, engine_fn TEXT, engine_stage TEXT, duration_ms INTEGER NOT NULL, country TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_success_log_ts ON success_log(ts DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_success_log_platform_ts ON success_log(platform, ts DESC)`,
   `CREATE TABLE IF NOT EXISTS daily_metrics (day TEXT NOT NULL, platform TEXT NOT NULL, event TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, platform, event))`,
   `CREATE TABLE IF NOT EXISTS daily_country_metrics (day TEXT NOT NULL, country TEXT NOT NULL, extract_started INTEGER NOT NULL DEFAULT 0, extract_success INTEGER NOT NULL DEFAULT 0, extract_error INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, country))`,
   `CREATE INDEX IF NOT EXISTS idx_daily_country_metrics_day ON daily_country_metrics(day)`,
@@ -594,7 +597,19 @@ export function createMemoryD1Database(): D1Database {
     created_at: number;
   }
 
+  interface SuccessLogRow {
+    id: number;
+    ts: number;
+    platform: string;
+    content_kind: string | null;
+    engine_fn: string | null;
+    engine_stage: string | null;
+    duration_ms: number;
+    country: string | null;
+  }
+
   let logSeq = 1;
+  let successLogSeq = 1;
   let visitSeq = 1;
   let blockSeq = 1;
   let userSeq = 1;
@@ -605,6 +620,7 @@ export function createMemoryD1Database(): D1Database {
   let formSubSeq = 1;
   let writeCount = 0;
   let requestLogs: RequestLogRow[] = [];
+  let successLogs: SuccessLogRow[] = [];
   const dailyMetrics = new Map<string, DailyMetricRow>();
   const dailyCountryMetrics = new Map<string, DailyCountryMetricRow>();
   let pageVisits: PageVisitRow[] = [];
@@ -1132,6 +1148,10 @@ export function createMemoryD1Database(): D1Database {
           const p = String(filterArgs[idx++] || '').toLowerCase();
           filtered = filtered.filter((r) => r.platform.toLowerCase() === p);
         }
+        if (lower.includes('content_kind = ?')) {
+          const ck = String(filterArgs[idx++] || '').toLowerCase();
+          filtered = filtered.filter((r) => (r.content_kind || '').toLowerCase() === ck);
+        }
         if (lower.includes('error_code = ?')) {
           const ec = String(filterArgs[idx++] || '').toUpperCase();
           filtered = filtered.filter((r) => (r.error_code || '').toUpperCase() === ec);
@@ -1188,6 +1208,187 @@ export function createMemoryD1Database(): D1Database {
         return requestLogs
           .filter((r) => r.ts >= since)
           .sort((a, b) => a.ts - b.ts);
+      }
+
+      // 7A. SUCCESS_LOG & UNIFIED JOURNAL (UNION ALL)
+      if (lower.startsWith('insert into success_log')) {
+        const ts = Number(boundValues[0] || Date.now());
+        const platform = String(boundValues[1] || 'unknown');
+        const content_kind =
+          boundValues[2] !== undefined && boundValues[2] !== null
+            ? String(boundValues[2])
+            : null;
+        const engine_fn =
+          boundValues[3] !== undefined && boundValues[3] !== null
+            ? String(boundValues[3])
+            : null;
+        const engine_stage =
+          boundValues[4] !== undefined && boundValues[4] !== null
+            ? String(boundValues[4])
+            : null;
+        const duration_ms = Number(boundValues[5] || 0);
+        const country =
+          boundValues[6] !== undefined && boundValues[6] !== null
+            ? String(boundValues[6])
+            : null;
+        successLogs.push({
+          id: successLogSeq++,
+          ts,
+          platform,
+          content_kind,
+          engine_fn,
+          engine_stage,
+          duration_ms,
+          country,
+        });
+        return [];
+      }
+      if (lower.startsWith('delete from success_log where ts <')) {
+        const cutoff = Number(boundValues[0] || 0);
+        successLogs = successLogs.filter((r) => r.ts >= cutoff);
+        return [];
+      }
+      const filterSuccessLogsWithSql = (
+        sqlFrag: string,
+        args: unknown[],
+        startIdx: number
+      ): { rows: SuccessLogRow[]; nextIdx: number } => {
+        let idx = startIdx;
+        let filtered = [...successLogs];
+        if (sqlFrag.includes('ts >= ?')) {
+          const since = Number(args[idx++] || 0);
+          filtered = filtered.filter((r) => r.ts >= since);
+        }
+        if (sqlFrag.includes('platform in (?, ?)')) {
+          const p1 = String(args[idx++] || '').toLowerCase();
+          const p2 = String(args[idx++] || '').toLowerCase();
+          filtered = filtered.filter(
+            (r) => r.platform.toLowerCase() === p1 || r.platform.toLowerCase() === p2
+          );
+        } else if (sqlFrag.includes('platform = ?')) {
+          const p = String(args[idx++] || '').toLowerCase();
+          filtered = filtered.filter((r) => r.platform.toLowerCase() === p);
+        }
+        if (sqlFrag.includes('content_kind = ?')) {
+          const ck = String(args[idx++] || '').toLowerCase();
+          filtered = filtered.filter((r) => (r.content_kind || '').toLowerCase() === ck);
+        }
+        return { rows: filtered, nextIdx: idx };
+      };
+      const filterErrorLogsWithSql = (
+        sqlFrag: string,
+        args: unknown[],
+        startIdx: number
+      ): { rows: RequestLogRow[]; nextIdx: number } => {
+        let idx = startIdx;
+        let filtered = [...requestLogs];
+        if (sqlFrag.includes("status = 'error'")) {
+          filtered = filtered.filter((r) => r.status === 'error');
+        }
+        if (sqlFrag.includes('ts >= ?')) {
+          const since = Number(args[idx++] || 0);
+          filtered = filtered.filter((r) => r.ts >= since);
+        }
+        if (sqlFrag.includes('platform in (?, ?)')) {
+          const p1 = String(args[idx++] || '').toLowerCase();
+          const p2 = String(args[idx++] || '').toLowerCase();
+          filtered = filtered.filter(
+            (r) => r.platform.toLowerCase() === p1 || r.platform.toLowerCase() === p2
+          );
+        } else if (sqlFrag.includes('platform = ?')) {
+          const p = String(args[idx++] || '').toLowerCase();
+          filtered = filtered.filter((r) => r.platform.toLowerCase() === p);
+        }
+        if (sqlFrag.includes('content_kind = ?')) {
+          const ck = String(args[idx++] || '').toLowerCase();
+          filtered = filtered.filter((r) => (r.content_kind || '').toLowerCase() === ck);
+        }
+        if (sqlFrag.includes('error_code = ?')) {
+          const ec = String(args[idx++] || '').toUpperCase();
+          filtered = filtered.filter((r) => (r.error_code || '').toUpperCase() === ec);
+        }
+        return { rows: filtered, nextIdx: idx };
+      };
+      // Merged UNION ALL query (success_log UNION ALL request_log)
+      if (lower.includes('union all') && lower.includes('from success_log') && lower.includes('from request_log')) {
+        const unionParts = lower.split('union all');
+        const leftSql = unionParts[0] || '';
+        const rightSql = unionParts[1] || '';
+        const hasOffset = lower.includes('offset ?');
+        const filterArgs = hasOffset ? boundValues.slice(0, -2) : boundValues;
+        const leftRes = filterSuccessLogsWithSql(leftSql, filterArgs, 0);
+        const rightRes = filterErrorLogsWithSql(rightSql, filterArgs, leftRes.nextIdx);
+        const merged = [
+          ...leftRes.rows.map((r) => ({
+            id: r.id,
+            ts: r.ts,
+            platform: r.platform,
+            status: 'success',
+            content_kind: r.content_kind,
+            engine_fn: r.engine_fn,
+            engine_stage: r.engine_stage,
+            duration_ms: r.duration_ms,
+            country: r.country,
+            error_code: null as string | null,
+            http_status: null as number | null,
+            error_message: null as string | null,
+            source_domain: null as string | null,
+            ip_hash: '',
+          })),
+          ...rightRes.rows.map((r) => ({
+            id: r.id,
+            ts: r.ts,
+            platform: r.platform,
+            status: 'error',
+            content_kind: r.content_kind ?? null,
+            engine_fn: r.engine_fn ?? null,
+            engine_stage: r.engine_stage ?? null,
+            duration_ms: r.duration_ms,
+            country: r.country ?? null,
+            error_code: r.error_code ?? null,
+            http_status: r.http_status ?? null,
+            error_message: r.error_message ?? null,
+            source_domain: r.source_domain ?? null,
+            ip_hash: r.ip_hash || '',
+          })),
+        ];
+        if (lower.startsWith('select count(*) as total')) {
+          return [{ total: merged.length }];
+        }
+        const limit = hasOffset ? Number(boundValues[boundValues.length - 2] || 20) : 20;
+        const offset = hasOffset ? Number(boundValues[boundValues.length - 1] || 0) : 0;
+        return merged
+          .sort((a, b) => b.ts - a.ts || b.id - a.id)
+          .slice(offset, offset + limit);
+      }
+      if (lower.startsWith('select count(*) as total from success_log')) {
+        const { rows } = filterSuccessLogsWithSql(lower, boundValues, 0);
+        return [{ total: rows.length }];
+      }
+      if (lower.includes('from success_log')) {
+        const hasOffset = lower.includes('offset ?');
+        const hasLimit = lower.includes('limit ?');
+        const limit = hasOffset
+          ? Number(boundValues[boundValues.length - 2] || 20)
+          : hasLimit
+          ? Number(boundValues[boundValues.length - 1] || 20)
+          : 20;
+        const offset = hasOffset ? Number(boundValues[boundValues.length - 1] || 0) : 0;
+        const filterBound = hasOffset
+          ? boundValues.slice(0, -2)
+          : hasLimit
+          ? boundValues.slice(0, -1)
+          : boundValues;
+        const { rows } = filterSuccessLogsWithSql(lower, filterBound, 0);
+        return rows
+          .sort((a, b) => b.ts - a.ts || b.id - a.id)
+          .slice(offset, offset + limit)
+          .map((r) => ({ ...r, status: 'success' }));
+      }
+      // Request log with content_kind filter support (for /api/admin/success-log?status=error)
+      if (lower.startsWith('select count(*) as total from request_log') && lower.includes('content_kind = ?')) {
+        const { rows } = filterErrorLogsWithSql(lower, boundValues, 0);
+        return [{ total: rows.length }];
       }
 
       // 7B. DAILY_COUNTRY_METRICS

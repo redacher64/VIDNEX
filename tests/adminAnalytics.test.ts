@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMemoryD1Database } from '../functions/_lib/db.ts';
-import { logExtractionEvent } from '../functions/_lib/logger.ts';
+import {
+  logDownloadSuccess,
+  logExtractionEvent,
+  purgeOldLogs,
+} from '../functions/_lib/logger.ts';
+import { buildSignedDownloadUrl } from '../functions/_lib/downloadToken.ts';
+import { onRequestGet as downloadGet } from '../functions/api/download.ts';
 import {
   isBotUserAgent,
   extractReferrerHost,
@@ -14,8 +20,10 @@ import {
 import { onRequestPost as visitPost } from '../functions/api/visit.ts';
 import { onRequestGet as statsGet } from '../functions/api/admin/stats.ts';
 import { onRequestGet as activityGet } from '../functions/api/admin/activity.ts';
+import { onRequestGet as successLogGet } from '../functions/api/admin/success-log.ts';
 import { onRequestPost as healthPost } from '../functions/api/admin/health.ts';
 import { onRequestPost as loginPost } from '../functions/api/admin/login.ts';
+import { onRequestPost as usersPost } from '../functions/api/admin/users.ts';
 import {
   WORLD_COUNTRIES_GEOJSON,
   WORLD_COUNTRY_SHAPES,
@@ -446,8 +454,18 @@ test('Multi-sheet Excel (.xlsx) export: 7 sheets, 30 full days, 720 hourly rows 
   assert.equal(h14?.error, 1);
   assert.equal(h14?.total, 2);
 
-  // Generate Excel file
-  const { filename, bytes } = await generateAdminStatsXlsxBuffer(stats);
+  // Generate Excel file (with a sample success log row)
+  const { filename, bytes } = await generateAdminStatsXlsxBuffer(stats, undefined, [
+    {
+      ts: Date.parse(`${todayIso}T14:00:00.000Z`),
+      platform: 'tiktok',
+      content_kind: 'video',
+      engine_fn: 'tiktok.video',
+      engine_stage: 'direct',
+      duration_ms: 420,
+      country: 'FR',
+    },
+  ]);
   assert.equal(filename, `vidnex-stats-${todayIso}.xlsx`);
   assert.ok(bytes.byteLength > 2000);
 
@@ -461,6 +479,7 @@ test('Multi-sheet Excel (.xlsx) export: 7 sheets, 30 full days, 720 hourly rows 
     'Pays',
     'Sources de trafic',
     'Funnel',
+    'Journal succès',
   ]);
 
   // 1. Résumé
@@ -537,13 +556,25 @@ test('Multi-sheet Excel (.xlsx) export: 7 sheets, 30 full days, 720 hourly rows 
   assert.equal(wsFunnel['B3']?.v, 'extract_success');
   assert.equal(wsFunnel['C3']?.v, 2);
 
-  // Verify raw OOXML formatting: bold font in styles.xml + frozen pane + autoFilter + cols on all 7 sheets
+  // 8. Journal succès
+  const wsSuccessLog = wb.Sheets['Journal succès'];
+  assert.equal(wsSuccessLog['A1']?.v, 'Date (UTC)');
+  assert.equal(wsSuccessLog['A2']?.t, 'n');
+  assert.equal(wsSuccessLog['A2']?.z, 'yyyy-mm-dd hh:mm:ss');
+  assert.equal(wsSuccessLog['B2']?.v, 'TikTok');
+  assert.equal(wsSuccessLog['C2']?.v, 'video');
+  assert.equal(wsSuccessLog['D2']?.v, 'tiktok.video');
+  assert.equal(wsSuccessLog['E2']?.v, 'direct');
+  assert.equal(wsSuccessLog['F2']?.v, 420);
+  assert.equal(wsSuccessLog['G2']?.v, 'FR');
+
+  // Verify raw OOXML formatting: bold font in styles.xml + frozen pane + autoFilter + cols on all 8 sheets
   const unzipped = unzipSync(bytes);
   const stylesXml = strFromU8(unzipped['xl/styles.xml']);
   assert.ok(stylesXml.includes('<b/>'), 'xl/styles.xml must define a bold font');
   assert.ok(stylesXml.includes('applyFont="1"'), 'xl/styles.xml must define a bold header cellXf');
 
-  for (let i = 1; i <= 7; i++) {
+  for (let i = 1; i <= 8; i++) {
     const sheetXml = strFromU8(unzipped[`xl/worksheets/sheet${i}.xml`]);
     assert.ok(
       sheetXml.includes('ySplit="1"') && sheetXml.includes('state="frozen"'),
@@ -574,8 +605,16 @@ test('Multi-sheet Excel (.xlsx) export: 7 sheets, 30 full days, 720 hourly rows 
     },
   });
   const emptyWb = XLSX.read(emptyBytes, { type: 'array' });
-  assert.equal(emptyWb.SheetNames.length, 7);
-  for (const sheetName of ['Par jour', 'Par heure', 'Erreurs', 'Pays', 'Sources de trafic', 'Funnel']) {
+  assert.equal(emptyWb.SheetNames.length, 8);
+  for (const sheetName of [
+    'Par jour',
+    'Par heure',
+    'Erreurs',
+    'Pays',
+    'Sources de trafic',
+    'Funnel',
+    'Journal succès',
+  ]) {
     const s = emptyWb.Sheets[sheetName];
     assert.equal(s['A2']?.v, 'Aucune donnée', `Empty sheet "${sheetName}" must show "Aucune donnée"`);
   }
@@ -889,7 +928,12 @@ test('adminMetricsLogic: dynamic error codes & auto-hiding empty log columns', (
 test('blogAdminLogic: Extractions RBAC permissions & legacy tab normalization', () => {
   const owner: any = { id: 'owner', username: 'admin', isOwner: true, permissions: [] };
   assert.equal(isTabAuthorizedForUser('extractions', owner), true);
-  assert.deepEqual(getAuthorizedExtractionsSubTabs(owner), ['plateformes', 'erreurs', 'entonnoir']);
+  assert.deepEqual(getAuthorizedExtractionsSubTabs(owner), [
+    'plateformes',
+    'erreurs',
+    'journal',
+    'entonnoir',
+  ]);
 
   const healthOnly: any = { id: 'u1', username: 'ops', isOwner: false, permissions: ['health.view'] };
   assert.equal(isTabAuthorizedForUser('extractions', healthOnly), true);
@@ -897,7 +941,7 @@ test('blogAdminLogic: Extractions RBAC permissions & legacy tab normalization', 
 
   const activityOnly: any = { id: 'u2', username: 'support', isOwner: false, permissions: ['activity.view'] };
   assert.equal(isTabAuthorizedForUser('extractions', activityOnly), true);
-  assert.deepEqual(getAuthorizedExtractionsSubTabs(activityOnly), ['erreurs']);
+  assert.deepEqual(getAuthorizedExtractionsSubTabs(activityOnly), ['erreurs', 'journal']);
 
   const blogOnly: any = { id: 'u3', username: 'editor', isOwner: false, permissions: ['blog.write'] };
   assert.equal(isTabAuthorizedForUser('extractions', blogOnly), false);
@@ -1075,6 +1119,399 @@ test('adminMetricsLogic: rankD1HumanCountries strictly ranks human visits identi
   ]);
   assert.deepEqual(rankD1HumanCountries([]), []);
 });
+
+test('success_log: /api/download writes 1 row per finished file matching funnel download_success, captures cf-ipcountry, excludes manual tests, and swallows DB errors', async () => {
+  const db = createMemoryD1Database();
+  const env: any = {
+    DB: db,
+    ADMIN_PASSWORD: 'test-admin-password',
+    SESSION_SECRET: 'test-session-secret',
+    DOWNLOAD_TOKEN_SECRET: 'test-dl-secret',
+  };
+
+  const originalFetch = globalThis.fetch;
+  const fakeMp4 = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
+  globalThis.fetch = (async () =>
+    new Response(fakeMp4, {
+      status: 200,
+      headers: {
+        'Content-Type': 'video/mp4',
+        'Content-Length': String(fakeMp4.byteLength),
+      },
+    })) as typeof fetch;
+
+  try {
+    const signed1 = await buildSignedDownloadUrl(
+      {
+        url: 'https://v16-webapp-prime.tiktokcdn.com/video/12345.mp4',
+        filename: 'tiktok_demo_1.mp4',
+        contentKind: 'video',
+        engineFn: 'tiktok.video',
+        engineStage: 'direct',
+      },
+      env
+    );
+    const signedInline = await buildSignedDownloadUrl(
+      {
+        url: 'https://v16-webapp-prime.tiktokcdn.com/video/thumb.jpg',
+        filename: 'tiktok_demo_thumb.jpg',
+        inline: true,
+      },
+      env
+    );
+    const signed2 = await buildSignedDownloadUrl(
+      {
+        url: 'https://scontent.cdninstagram.com/v/reel_99.mp4',
+        filename: 'VIDNEX_instagram_demo_1.mp4',
+        contentKind: 'reel',
+        engineFn: 'instagram.post',
+        engineStage: 'graphql',
+      },
+      env
+    );
+
+    const pending: Promise<unknown>[] = [];
+    const ctx = { waitUntil: (p: Promise<unknown>) => pending.push(p) };
+
+    // 1. Real TikTok download with cf-ipcountry: MA
+    const res1 = await downloadGet({
+      request: new Request(`https://vidnex.space${signed1}`, {
+        headers: { 'cf-ipcountry': 'MA', 'CF-Connecting-IP': '198.51.100.10' },
+      }),
+      env,
+      ctx,
+    });
+    assert.equal(res1.status, 200);
+    await res1.arrayBuffer();
+
+    // 2. Inline preview (must NOT log into success_log or download_success)
+    const resInline = await downloadGet({
+      request: new Request(`https://vidnex.space${signedInline}`, {
+        headers: { 'cf-ipcountry': 'MA', 'CF-Connecting-IP': '198.51.100.10' },
+      }),
+      env,
+      ctx,
+    });
+    assert.equal(resInline.status, 200);
+    await resInline.arrayBuffer();
+
+    // 3. Manual test download (must NOT log into success_log)
+    const resManual = await downloadGet({
+      request: new Request(`https://vidnex.space${signed2}&test=1`, {
+        headers: { 'cf-ipcountry': 'FR', 'CF-Connecting-IP': '198.51.100.11' },
+      }),
+      env,
+      ctx,
+    });
+    assert.equal(resManual.status, 200);
+    await resManual.arrayBuffer();
+
+    // 4. Real Instagram download with cf-ipcountry: FR
+    const res2 = await downloadGet({
+      request: new Request(`https://vidnex.space${signed2}`, {
+        headers: { 'cf-ipcountry': 'FR', 'CF-Connecting-IP': '198.51.100.12' },
+      }),
+      env,
+      ctx,
+    });
+    assert.equal(res2.status, 200);
+    await res2.arrayBuffer();
+
+    await Promise.allSettled(pending);
+
+    // Login as owner and verify /api/admin/success-log matches funnel.download_success
+    const loginRes = await loginPost({
+      request: new Request('https://vidnex.space/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://vidnex.space' },
+        body: JSON.stringify({ login: 'admin', password: 'test-admin-password' }),
+      }),
+      env,
+    } as any);
+    const cookie = (loginRes.headers.get('Set-Cookie') || '').split(';')[0];
+
+    const statsRes = await statsGet({
+      request: new Request('https://vidnex.space/api/admin/stats', {
+        headers: { Cookie: cookie },
+      }),
+      env,
+    } as any);
+    const statsJson: any = await statsRes.json();
+    assert.equal(statsJson.funnel.download_success, 2);
+
+    const logRes = await successLogGet({
+      request: new Request('https://vidnex.space/api/admin/success-log?status=success&limit=20&page=1', {
+        headers: { Cookie: cookie },
+      }),
+      env,
+    });
+    assert.equal(logRes.status, 200);
+    const logJson: any = await logRes.json();
+    assert.equal(logJson.total, statsJson.funnel.download_success);
+    assert.equal(logJson.items.length, 2);
+
+    // Verify no IP or URL in any success row
+    for (const row of logJson.items) {
+      assert.equal(row.status, 'success');
+      assert.equal(row.ip_hash_short, null);
+      assert.equal('ip_hash' in row, false);
+      assert.equal('url' in row, false);
+    }
+
+    const tiktokRow = logJson.items.find((r: any) => r.platform === 'tiktok');
+    assert.ok(tiktokRow);
+    assert.equal(tiktokRow.content_kind, 'video');
+    assert.equal(tiktokRow.engine_fn, 'tiktok.video');
+    assert.equal(tiktokRow.engine_stage, 'direct');
+    assert.equal(tiktokRow.country, 'MA');
+
+    // 5. Silent error tolerance: a throwing DB must NEVER fail a download
+    const brokenDb: any = {
+      prepare: () => ({
+        bind: () => ({
+          run: async () => {
+            throw new Error('D1 write error simulated');
+          },
+          first: async () => {
+            throw new Error('D1 read error simulated');
+          },
+          all: async () => {
+            throw new Error('D1 read error simulated');
+          },
+        }),
+      }),
+      batch: async () => {
+        throw new Error('D1 batch error simulated');
+      },
+      exec: async () => {
+        throw new Error('D1 exec error simulated');
+      },
+    };
+    await assert.doesNotReject(() =>
+      logDownloadSuccess({ DB: brokenDb }, { platform: 'tiktok', durationMs: 120, country: 'FR' })
+    );
+
+    const signedBroken = await buildSignedDownloadUrl(
+      {
+        url: 'https://v16-webapp-prime.tiktok.com/video/999.mp4',
+        filename: 'VIDNEX_tiktok_broken.mp4',
+      },
+      { DOWNLOAD_TOKEN_SECRET: 'test-dl-secret' }
+    );
+    const resBroken = await downloadGet({
+      request: new Request(`https://vidnex.space${signedBroken}`, {
+        headers: { 'cf-ipcountry': 'DE' },
+      }),
+      env: { DB: brokenDb, DOWNLOAD_TOKEN_SECRET: 'test-dl-secret' },
+      ctx,
+    });
+    assert.equal(resBroken.status, 200);
+    const bufBroken = await resBroken.arrayBuffer();
+    assert.equal(bufBroken.byteLength, fakeMp4.byteLength);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('success_log API: RBAC protections, platform/content_kind filters, UNION ALL merged sorting, pagination, and 30d purge', async () => {
+  const db = createMemoryD1Database();
+  const env: any = {
+    DB: db,
+    ADMIN_PASSWORD: 'test-admin-password',
+    SESSION_SECRET: 'test-session-secret',
+  };
+
+  // Unauthenticated request -> 401
+  const unauthRes = await successLogGet({
+    request: new Request('https://vidnex.space/api/admin/success-log'),
+    env,
+  });
+  assert.equal(unauthRes.status, 401);
+
+  // Login as owner
+  const ownerLogin = await loginPost({
+    request: new Request('https://vidnex.space/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://vidnex.space' },
+      body: JSON.stringify({ login: 'admin', password: 'test-admin-password' }),
+    }),
+    env,
+  } as any);
+  const ownerCookie = (ownerLogin.headers.get('Set-Cookie') || '').split(';')[0];
+
+  // Create a health-only sub-user (NO activity.view) and verify 403
+  const createRes = await usersPost({
+    request: new Request('https://vidnex.space/api/admin/users', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://vidnex.space',
+        Cookie: ownerCookie,
+      },
+      body: JSON.stringify({
+        action: 'create',
+        login: 'ops_no_activity',
+        displayName: 'Ops Only',
+        roleLabel: 'Ops',
+        password: 'StrongPassword123!',
+        permissions: ['health.view'],
+      }),
+    }),
+    env,
+  } as any);
+  assert.equal(createRes.status, 201);
+
+  const createJson: any = await createRes.json();
+  const tempPassword = String(createJson.temporaryPassword || 'StrongPassword123!');
+
+  const subLogin = await loginPost({
+    request: new Request('https://vidnex.space/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://vidnex.space' },
+      body: JSON.stringify({ login: 'ops_no_activity', password: tempPassword }),
+    }),
+    env,
+  } as any);
+  assert.equal(subLogin.status, 200);
+  const subCookie = (subLogin.headers.get('Set-Cookie') || '').split(';')[0];
+
+  const forbiddenRes = await successLogGet({
+    request: new Request('https://vidnex.space/api/admin/success-log', {
+      headers: { Cookie: subCookie },
+    }),
+    env,
+  });
+  assert.equal(forbiddenRes.status, 403);
+
+  const now = Date.now();
+  const expiredTs = now - 35 * 24 * 60 * 60 * 1000;
+
+  // Seed success_log (1 expired + 3 recent) and request_log (2 recent errors)
+  await logDownloadSuccess(env, {
+    platform: 'tiktok',
+    contentKind: 'video',
+    engineFn: 'tiktok.video',
+    engineStage: 'direct',
+    durationMs: 210,
+    country: 'FR',
+    ts: expiredTs,
+  });
+  await logDownloadSuccess(env, {
+    platform: 'tiktok',
+    contentKind: 'video',
+    engineFn: 'tiktok.video',
+    engineStage: 'direct',
+    durationMs: 310,
+    country: 'MA',
+    ts: now - 5_000,
+  });
+  await logDownloadSuccess(env, {
+    platform: 'instagram_profile',
+    contentKind: 'profile',
+    engineFn: 'instagram.profile',
+    engineStage: 'web_profile_info',
+    durationMs: 180,
+    country: 'US',
+    ts: now - 3_000,
+  });
+  await logDownloadSuccess(env, {
+    platform: 'x',
+    contentKind: 'video',
+    engineFn: 'x.tweet',
+    engineStage: 'syndication',
+    durationMs: 450,
+    country: null,
+    ts: now - 1_000,
+  });
+
+  await logExtractionEvent(env, {
+    platform: 'instagram',
+    status: 'error',
+    errorCode: 'PRIVATE_OR_LOGIN_REQUIRED',
+    errorMessage: 'Private account',
+    durationMs: 900,
+    contentKind: 'reel',
+    engineFn: 'instagram.post',
+    engineStage: 'graphql',
+    httpStatus: 403,
+    country: 'FR',
+    ts: now - 4_000,
+  });
+  await logExtractionEvent(env, {
+    platform: 'tiktok',
+    status: 'error',
+    errorCode: 'TIMEOUT',
+    errorMessage: 'Upstream timeout',
+    durationMs: 8000,
+    contentKind: 'video',
+    engineFn: 'tiktok.video',
+    engineStage: 'tikwm',
+    country: 'DE',
+    ts: now - 2_000,
+  });
+
+  // Purge > 30d rows and verify expired success_log row is removed
+  await purgeOldLogs(env, now);
+
+  // 1. status=success (3 recent rows remain)
+  const sRes = await successLogGet({
+    request: new Request('https://vidnex.space/api/admin/success-log?status=success&page=1&limit=20', {
+      headers: { Cookie: ownerCookie },
+    }),
+    env,
+  });
+  const sJson: any = await sRes.json();
+  assert.equal(sJson.ok, true);
+  assert.equal(sJson.total, 3);
+  assert.equal(sJson.items[0].platform, 'x');
+  assert.equal(sJson.items[0].country, null);
+
+  // 2. Filter platform=instagram (includes instagram_profile) & content_kind=profile
+  const igRes = await successLogGet({
+    request: new Request('https://vidnex.space/api/admin/success-log?status=success&platform=instagram&content_kind=profile', {
+      headers: { Cookie: ownerCookie },
+    }),
+    env,
+  });
+  const igJson: any = await igRes.json();
+  assert.equal(igJson.total, 1);
+  assert.equal(igJson.items[0].platform, 'instagram_profile');
+
+  // 3. status=all -> UNION ALL of 3 successes + 2 errors = 5 rows sorted strictly by ts DESC
+  const allRes = await successLogGet({
+    request: new Request('https://vidnex.space/api/admin/success-log?status=all&page=1&limit=20', {
+      headers: { Cookie: ownerCookie },
+    }),
+    env,
+  });
+  const allJson: any = await allRes.json();
+  assert.equal(allJson.total, 5);
+  assert.deepEqual(
+    allJson.items.map((r: any) => `${r.status}:${r.platform}`),
+    [
+      'success:x',
+      'error:tiktok',
+      'success:instagram_profile',
+      'error:instagram',
+      'success:tiktok',
+    ]
+  );
+
+  // 4. Pagination (limit=2, page=2)
+  const page2Res = await successLogGet({
+    request: new Request('https://vidnex.space/api/admin/success-log?status=all&page=2&limit=2', {
+      headers: { Cookie: ownerCookie },
+    }),
+    env,
+  });
+  const page2Json: any = await page2Res.json();
+  assert.equal(page2Json.total, 5);
+  assert.equal(page2Json.totalPages, 3);
+  assert.equal(page2Json.items.length, 2);
+  assert.equal(page2Json.items[0].status, 'success');
+  assert.equal(page2Json.items[0].platform, 'instagram_profile');
+});
+
 
 
 

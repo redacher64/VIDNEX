@@ -176,6 +176,9 @@ export interface SignDownloadLinkInput {
   backupUrl?: string;
   sourceUrl?: string;
   cookie?: string;
+  contentKind?: string | null;
+  engineFn?: string | null;
+  engineStage?: string | null;
   nowMs?: number;
   ttlMs?: number;
 }
@@ -234,6 +237,14 @@ export async function buildSignedDownloadUrl(
   }
   if (src) {
     params.set('src', src);
+  }
+  if (!input.inline) {
+    const cleanKind = (input.contentKind || '').trim();
+    const cleanFn = (input.engineFn || '').trim();
+    const cleanStage = (input.engineStage || '').trim();
+    if (cleanKind) params.set('ckind', cleanKind);
+    if (cleanFn) params.set('efn', cleanFn);
+    if (cleanStage) params.set('estage', cleanStage);
   }
   params.set(DOWNLOAD_TOKEN_PARAM, token);
 

@@ -8,11 +8,14 @@ import { AdminPageHeader } from './AdminPageHeader';
 import {
   buildActionRequiredItems,
   buildPlatformTableRows,
+  formatDateTimeFr,
+  formatPlatformDisplayName,
   type AdminEngineStatusRow,
   type AdminNavigationTarget,
   type AdminOverviewPeriod,
   type AdminPlatformKey,
   type AdminStatsData,
+  type UnifiedJournalRow,
 } from './adminMetricsLogic';
 import { OverviewKpiRow } from './overview/OverviewKpiRow';
 import { DailySuccessChart } from './overview/DailySuccessChart';
@@ -25,6 +28,7 @@ export interface DashboardProps {
   onNavigate?: (target: AdminNavigationTarget) => void;
   onNavigateTab?: (tab: 'health' | 'activity' | 'controls' | 'visitors') => void;
   canViewHealth?: boolean;
+  canViewActivity?: boolean;
 }
 
 const OVERVIEW_PERIOD_OPTIONS = [
@@ -37,11 +41,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onNavigate,
   onNavigateTab,
   canViewHealth = true,
+  canViewActivity = true,
 }) => {
   const [data, setData] = useState<AdminStatsData | null>(null);
   const [engines, setEngines] = useState<
     Partial<Record<AdminPlatformKey, AdminEngineStatusRow>>
   >({});
+  const [recentDownloads, setRecentDownloads] = useState<UnifiedJournalRow[]>([]);
   const [period, setPeriod] = useState<AdminOverviewPeriod>('7d');
   const [loading, setLoading] = useState<boolean>(true);
   const [exporting, setExporting] = useState<boolean>(false);
@@ -52,16 +58,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const requests: Promise<Response>[] = [
-        fetch('/api/admin/stats', { headers: { Accept: 'application/json' } }),
-      ];
-      if (canViewHealth) {
-        requests.push(
-          fetch('/api/admin/health', { headers: { Accept: 'application/json' } })
-        );
-      }
+      const statsPromise = fetch('/api/admin/stats', {
+        headers: { Accept: 'application/json' },
+      });
+      const healthPromise = canViewHealth
+        ? fetch('/api/admin/health', { headers: { Accept: 'application/json' } }).catch(
+            () => null
+          )
+        : Promise.resolve(null);
+      const recentDownloadsPromise = canViewActivity
+        ? fetch('/api/admin/success-log?status=success&limit=5&page=1', {
+            headers: { Accept: 'application/json' },
+          }).catch(() => null)
+        : Promise.resolve(null);
 
-      const [statsRes, healthRes] = await Promise.all(requests);
+      const [statsRes, healthRes, recentDownloadsRes] = await Promise.all([
+        statsPromise,
+        healthPromise,
+        recentDownloadsPromise,
+      ]);
       const statsJson = await statsRes.json();
       if (!statsRes.ok || !statsJson.ok) {
         throw new Error(statsJson.message || 'Erreur lors du chargement des métriques.');
@@ -75,12 +90,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
           setEngines(healthJson.engines);
         }
       }
+
+      if (recentDownloadsRes && recentDownloadsRes.ok) {
+        const recentJson = await recentDownloadsRes.json().catch(() => null);
+        if (recentJson?.ok && Array.isArray(recentJson.items)) {
+          setRecentDownloads(recentJson.items.slice(0, 5));
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur réseau');
     } finally {
       setLoading(false);
     }
-  }, [canViewHealth]);
+  }, [canViewHealth, canViewActivity]);
 
   useEffect(() => {
     loadStats();
@@ -245,6 +267,101 @@ export const Dashboard: React.FC<DashboardProps> = ({
         periodLabel={periodLabel}
         onNavigate={handleNavigate}
       />
+
+      {/* Derniers téléchargements (5 lignes) + lien vers le Journal */}
+      {canViewActivity && (
+        <section
+          aria-label="Derniers téléchargements"
+          data-testid="overview-recent-downloads"
+          className="bg-admin-surface border border-admin-border rounded-lg overflow-hidden"
+        >
+          <div className="px-4 py-3 border-b border-admin-border flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-bold text-admin-text">
+                Derniers téléchargements
+              </h2>
+              <p className="text-xs text-admin-text-muted">
+                5 derniers fichiers terminés · sans IP ni URL
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="overview-open-journal-btn"
+              onClick={() =>
+                handleNavigate({
+                  tab: 'extractions',
+                  subTab: 'journal',
+                  journalStatus: 'success',
+                })
+              }
+              className="text-xs font-semibold text-orange-700 dark:text-orange-400 hover:underline cursor-pointer whitespace-nowrap"
+            >
+              Voir le journal →
+            </button>
+          </div>
+
+          {recentDownloads.length === 0 ? (
+            <p className="px-4 py-6 text-xs text-admin-text-muted text-center">
+              {loading
+                ? 'Chargement des derniers téléchargements…'
+                : 'Aucun téléchargement enregistré pour le moment.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-admin-border bg-admin-muted/60 font-semibold text-admin-text-secondary">
+                    <th className="py-2 px-3 whitespace-nowrap">Date</th>
+                    <th className="py-2 px-3 whitespace-nowrap">Plateforme</th>
+                    <th className="py-2 px-3 whitespace-nowrap">Type</th>
+                    <th className="py-2 px-3 whitespace-nowrap">Moteur</th>
+                    <th className="py-2 px-3 text-right whitespace-nowrap">Durée</th>
+                    <th className="py-2 px-3 whitespace-nowrap">Pays</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-admin-border/70">
+                  {recentDownloads.map((row) => {
+                    const engineSummary = [row.engine_fn, row.engine_stage]
+                      .filter((v) => Boolean(v && String(v).trim()))
+                      .join(' · ');
+                    return (
+                      <tr
+                        key={`recent-${row.id}`}
+                        className="hover:bg-admin-hover/40 transition-colors"
+                      >
+                        <td className="py-2 px-3 font-mono text-admin-text-secondary whitespace-nowrap tabular-nums">
+                          <span className="inline-flex items-center gap-2">
+                            <span
+                              aria-label="Succès"
+                              className="inline-block w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                            />
+                            <span>{formatDateTimeFr(row.ts)}</span>
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-semibold text-admin-text whitespace-nowrap">
+                          {formatPlatformDisplayName(row.platform)}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-admin-text-secondary whitespace-nowrap">
+                          {row.content_kind || '—'}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-admin-text-secondary max-w-[180px] truncate">
+                          {engineSummary || '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-admin-text-secondary tabular-nums whitespace-nowrap">
+                          {row.duration_ms != null ? `${row.duration_ms} ms` : '—'}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-admin-text-secondary whitespace-nowrap">
+                          {row.country || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

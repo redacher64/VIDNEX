@@ -31,7 +31,11 @@ import {
 } from '../_lib/db.ts';
 import { getSystemSettings } from '../_lib/settings.ts';
 import { checkD1DownloadRateLimit } from '../_lib/ratelimit.ts';
-import { incrementDailyMetrics, type MetricPlatform } from '../_lib/logger.ts';
+import {
+  incrementDailyMetrics,
+  logDownloadSuccess,
+  type MetricPlatform,
+} from '../_lib/logger.ts';
 import { buildApiCorsHeaders } from '../_lib/cors.ts';
 import { verifySignedDownloadRequest } from '../_lib/downloadToken.ts';
 
@@ -373,12 +377,25 @@ export const onRequestOptions = async (
 };
 
 export const onRequestGet = async (context: PagesContext): Promise<Response> => {
+  const startedAt = Date.now();
   const reqUrl = new URL(context.request.url);
   const rawTargetUrl = (reqUrl.searchParams.get('url') || '').trim();
   const altTargetUrl = (reqUrl.searchParams.get('alt') || '').trim();
   const sourcePageUrl = (reqUrl.searchParams.get('src') || '').trim();
   const safeFilename = sanitizeFilename(reqUrl.searchParams.get('filename'));
   const isInline = reqUrl.searchParams.get('inline') === '1';
+  const isManualTest =
+    reqUrl.searchParams.get('test') === '1' ||
+    context.request.headers.get('X-Admin-Test') === '1';
+  const cfIpCountryRaw = (context.request.headers.get('cf-ipcountry') || '')
+    .trim()
+    .toUpperCase();
+  const downloadCountry =
+    /^[A-Z]{2}$/.test(cfIpCountryRaw) &&
+    cfIpCountryRaw !== 'T1' &&
+    cfIpCountryRaw !== 'XX'
+      ? cfIpCountryRaw
+      : null;
   const rangeHeader = context.request.headers.get('Range');
   const method = context.request.method;
   const corsHeaders = buildApiCorsHeaders(context.request);
@@ -898,9 +915,32 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
   }
 
   const shouldTrackDownloadMetric =
-    !isInline && method !== 'HEAD' && rate.firstRequestForFile !== false;
+    !isInline &&
+    !isManualTest &&
+    method !== 'HEAD' &&
+    rate.firstRequestForFile !== false;
   const isSelectionDownload = reqUrl.searchParams.get('sel') === '1';
   const isStoryDownload = reqUrl.searchParams.get('story') === '1';
+  const trackedSuccessPlatform = isStoryDownload ? 'instagram' : downloadPlatform;
+  const explicitKind = (reqUrl.searchParams.get('ckind') || '').trim();
+  const downloadContentKind =
+    explicitKind ||
+    (isStoryDownload
+      ? 'story'
+      : safeFilename.toLowerCase().includes('_profile.')
+      ? 'profile'
+      : contentType.startsWith('video/')
+      ? 'video'
+      : contentType.startsWith('audio/')
+      ? 'audio'
+      : contentType.startsWith('image/')
+      ? 'image'
+      : null);
+  const downloadEngineFn =
+    (reqUrl.searchParams.get('efn') || '').trim() ||
+    (isStoryDownload ? 'instagram.story' : null);
+  const downloadEngineStage =
+    (reqUrl.searchParams.get('estage') || '').trim() || null;
 
   if (shouldTrackDownloadMetric) {
     const startEvents: Array<
@@ -911,23 +951,33 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
 
     scheduleBackground(
       context,
-      incrementDailyMetrics(
-        context.env,
-        isStoryDownload ? 'instagram' : downloadPlatform,
-        startEvents
-      )
+      incrementDailyMetrics(context.env, trackedSuccessPlatform, startEvents)
     );
   }
+
+  const recordCompletedDownload = (): void => {
+    if (!shouldTrackDownloadMetric) return;
+    scheduleBackground(
+      context,
+      incrementDailyMetrics(context.env, downloadPlatform, ['download_success'])
+    );
+    scheduleBackground(
+      context,
+      logDownloadSuccess(context.env, {
+        platform: trackedSuccessPlatform,
+        contentKind: downloadContentKind,
+        engineFn: downloadEngineFn,
+        engineStage: downloadEngineStage,
+        durationMs: Math.max(0, Date.now() - startedAt),
+        country: downloadCountry,
+      })
+    );
+  };
 
   if (verifiedBodyStream && method !== 'HEAD') {
     const limitedStream = verifiedBodyStream.pipeThrough(
       createByteLimitTransformStream(maxBytes, () => {
-        if (shouldTrackDownloadMetric) {
-          scheduleBackground(
-            context,
-            incrementDailyMetrics(context.env, downloadPlatform, ['download_success'])
-          );
-        }
+        recordCompletedDownload();
       })
     );
 
@@ -937,12 +987,7 @@ export const onRequestGet = async (context: PagesContext): Promise<Response> => 
     });
   }
 
-  if (shouldTrackDownloadMetric) {
-    scheduleBackground(
-      context,
-      incrementDailyMetrics(context.env, downloadPlatform, ['download_success'])
-    );
-  }
+  recordCompletedDownload();
 
   return new Response(method === 'HEAD' ? null : verifiedBodyStream, {
     status: upstreamRes.status,

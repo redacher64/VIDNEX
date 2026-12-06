@@ -54,6 +54,7 @@ import {
   onRequestOptions as dmcaOptions,
 } from './functions/api/dmca.ts';
 import { onRequestGet as adminActivityGet } from './functions/api/admin/activity.ts';
+import { onRequestGet as adminSuccessLogGet } from './functions/api/admin/success-log.ts';
 import {
   onRequestGet as adminUsersGet,
   onRequestPost as adminUsersPost,
@@ -227,6 +228,11 @@ async function routeInner(
 
   if (pathname === '/api/admin/activity') {
     if (request.method === 'GET') return adminActivityGet({ request, env });
+    return new Response('Method Not Allowed', { status: 405 });
+  }
+
+  if (pathname === '/api/admin/success-log') {
+    if (request.method === 'GET') return adminSuccessLogGet({ request, env });
     return new Response('Method Not Allowed', { status: 405 });
   }
 

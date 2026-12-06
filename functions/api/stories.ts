@@ -88,7 +88,8 @@ async function wrapStoryDownloadUrl(
   rawUrl: string,
   filename: string,
   inline: boolean,
-  env?: AdminEnv
+  env?: AdminEnv,
+  engineStage?: string | null
 ): Promise<string> {
   return buildSignedDownloadUrl(
     {
@@ -96,6 +97,9 @@ async function wrapStoryDownloadUrl(
       filename,
       inline,
       story: true,
+      contentKind: 'story',
+      engineFn: 'instagram.story',
+      engineStage: engineStage || null,
     },
     env
   );
@@ -377,7 +381,8 @@ async function handleListStories(
           item.url,
           `instagram_${safeUser}_story_${idx + 1}_${fileId}.${ext}`,
           false,
-          env
+          env,
+          outcome.provider || null
         ),
       ]);
       return {

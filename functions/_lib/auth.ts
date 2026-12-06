@@ -740,6 +740,9 @@ export function resolveAdminRoutePermission(
   if (pathname === '/api/admin/activity' && m === 'GET') {
     return { perm: 'activity.view' };
   }
+  if (pathname === '/api/admin/success-log' && m === 'GET') {
+    return { perm: 'activity.view' };
+  }
   if (pathname === '/api/admin/blog') {
     if (m === 'DELETE') {
       return { perm: 'blog.delete' };

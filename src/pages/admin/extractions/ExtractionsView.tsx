@@ -6,9 +6,11 @@ import {
   type AdminPlatformKey,
   type AdminStatsData,
   type ExtractionsSubTab,
+  type JournalStatusFilter,
 } from '../adminMetricsLogic';
 import { PlatformsTable, type StoriesStatusSnapshot } from './PlatformsTable';
 import { ErrorsLogPanel } from './ErrorsLogPanel';
+import { JournalPanel } from './JournalPanel';
 import { FunnelSection } from './FunnelSection';
 
 export interface ExtractionsViewProps {
@@ -21,11 +23,13 @@ export interface ExtractionsViewProps {
   canViewActivity: boolean;
   initialPlatformFilter?: string;
   initialErrorCodeFilter?: string;
+  initialJournalStatus?: JournalStatusFilter;
 }
 
 const SUB_TAB_LABELS: Record<ExtractionsSubTab, string> = {
   plateformes: 'Plateformes',
   erreurs: 'Erreurs',
+  journal: 'Journal',
   entonnoir: 'Entonnoir',
 };
 
@@ -39,6 +43,7 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
   canViewActivity,
   initialPlatformFilter = '',
   initialErrorCodeFilter = '',
+  initialJournalStatus = 'all',
 }) => {
   const [stats, setStats] = useState<AdminStatsData | null>(null);
   const [engines, setEngines] = useState<
@@ -51,17 +56,23 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
 
-  const [errorFilterState, setErrorFilterState] = useState({
+  const [journalFilterState, setJournalFilterState] = useState<{
+    status: JournalStatusFilter;
+    platform: string;
+    errorCode: string;
+  }>({
+    status: initialJournalStatus,
     platform: initialPlatformFilter,
     errorCode: initialErrorCodeFilter,
   });
 
   useEffect(() => {
-    setErrorFilterState({
+    setJournalFilterState({
+      status: initialJournalStatus,
       platform: initialPlatformFilter,
       errorCode: initialErrorCodeFilter,
     });
-  }, [initialPlatformFilter, initialErrorCodeFilter]);
+  }, [initialJournalStatus, initialPlatformFilter, initialErrorCodeFilter]);
 
   const resolvedSubTab = authorizedSubTabs.includes(activeSubTab)
     ? activeSubTab
@@ -135,6 +146,26 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
     }
   };
 
+  const openJournalWithFilter = useCallback(
+    (filter: {
+      status: JournalStatusFilter;
+      platform?: string;
+      errorCode?: string;
+    }) => {
+      setJournalFilterState({
+        status: filter.status,
+        platform: filter.platform || '',
+        errorCode: filter.errorCode || '',
+      });
+      if (authorizedSubTabs.includes('journal')) {
+        onSelectSubTab('journal');
+      } else if (authorizedSubTabs.includes('erreurs')) {
+        onSelectSubTab('erreurs');
+      }
+    },
+    [authorizedSubTabs, onSelectSubTab]
+  );
+
   const platformRows = useMemo(
     () => buildPlatformTableRows(stats, engines),
     [stats, engines]
@@ -158,7 +189,7 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
     <div className="space-y-5">
       <AdminPageHeader
         title="Extractions"
-        subtitle="Performance des moteurs, santé combinée, erreurs et entonnoir D1 (30j)"
+        subtitle="Performance des moteurs, santé combinée, erreurs, journal et entonnoir D1 (30j)"
         fetchedAt={fetchedAt}
         loading={loading}
         onRefresh={loadData}
@@ -181,6 +212,7 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
               type="button"
               role="tab"
               aria-selected={active}
+              data-testid={`extractions-subtab-${subTab}`}
               onClick={() => onSelectSubTab(subTab)}
               className={`relative px-3.5 py-2.5 text-xs font-display font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 active
@@ -219,11 +251,13 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
           highlightedPlatform={initialPlatformFilter || null}
           onRefreshHealth={loadHealthOnly}
           onSelectError={
-            authorizedSubTabs.includes('erreurs')
-              ? (platform, code) => {
-                  setErrorFilterState({ platform, errorCode: code });
-                  onSelectSubTab('erreurs');
-                }
+            authorizedSubTabs.includes('journal') || authorizedSubTabs.includes('erreurs')
+              ? (platform, code) =>
+                  openJournalWithFilter({
+                    status: 'error',
+                    platform,
+                    errorCode: code,
+                  })
               : undefined
           }
         />
@@ -234,8 +268,22 @@ export const ExtractionsView: React.FC<ExtractionsViewProps> = ({
           statsErrors={stats?.errors || []}
           errorsByPlatform30d={stats?.errorsByPlatform?.['30d'] || []}
           canViewActivity={canViewActivity}
-          initialPlatformFilter={errorFilterState.platform}
-          initialErrorCodeFilter={errorFilterState.errorCode}
+          initialPlatformFilter={journalFilterState.platform}
+          initialErrorCodeFilter={journalFilterState.errorCode}
+          onOpenJournal={
+            authorizedSubTabs.includes('journal') ? openJournalWithFilter : undefined
+          }
+        />
+      )}
+
+      {resolvedSubTab === 'journal' && (
+        <JournalPanel
+          statsErrors={stats?.errors || []}
+          errorsByPlatform30d={stats?.errorsByPlatform?.['30d'] || []}
+          canViewActivity={canViewActivity}
+          initialStatusFilter={journalFilterState.status}
+          initialPlatformFilter={journalFilterState.platform}
+          initialErrorCodeFilter={journalFilterState.errorCode}
         />
       )}
 

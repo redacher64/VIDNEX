@@ -46,7 +46,7 @@ export type AdminTab =
   | 'users'
   | 'account';
 
-export type ExtractionsSubTabId = 'plateformes' | 'erreurs' | 'entonnoir';
+export type ExtractionsSubTabId = 'plateformes' | 'erreurs' | 'journal' | 'entonnoir';
 
 export const BLOG_MODULE_ENABLED = true;
 
@@ -213,7 +213,7 @@ export function getAuthorizedExtractionsSubTabs(
   user: Pick<AdminUserProfile, 'isOwner' | 'permissions'> | null
 ): ExtractionsSubTabId[] {
   if (!user) return [];
-  if (user.isOwner) return ['plateformes', 'erreurs', 'entonnoir'];
+  if (user.isOwner) return ['plateformes', 'erreurs', 'journal', 'entonnoir'];
   const perms = user.permissions || [];
   const tabs: ExtractionsSubTabId[] = [];
   if (perms.includes('dashboard.view') || perms.includes('health.view')) {
@@ -221,6 +221,9 @@ export function getAuthorizedExtractionsSubTabs(
   }
   if (perms.includes('dashboard.view') || perms.includes('activity.view')) {
     tabs.push('erreurs');
+  }
+  if (perms.includes('activity.view')) {
+    tabs.push('journal');
   }
   if (perms.includes('dashboard.view')) {
     tabs.push('entonnoir');

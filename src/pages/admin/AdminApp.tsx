@@ -56,7 +56,10 @@ function getExplicitUrlNavigation(): {
   const rawTab = params.get('tab');
   const rawSub = params.get('sub');
   const validSub: ExtractionsSubTabId | undefined =
-    rawSub === 'plateformes' || rawSub === 'erreurs' || rawSub === 'entonnoir'
+    rawSub === 'plateformes' ||
+    rawSub === 'erreurs' ||
+    rawSub === 'journal' ||
+    rawSub === 'entonnoir'
       ? rawSub
       : undefined;
 
@@ -102,7 +105,8 @@ export const AdminApp: React.FC = () => {
   const [extractionsFilter, setExtractionsFilter] = useState<{
     platform: string;
     errorCode: string;
-  }>({ platform: '', errorCode: '' });
+    journalStatus: 'all' | 'success' | 'error';
+  }>({ platform: '', errorCode: '', journalStatus: 'all' });
   const [visitorsPeriod, setVisitorsPeriod] = useState<VisitorsPeriodKey>('7d');
 
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
@@ -326,6 +330,7 @@ export const AdminApp: React.FC = () => {
       setExtractionsFilter({
         platform: target.platform || '',
         errorCode: target.errorCode || '',
+        journalStatus: target.journalStatus || (target.errorCode ? 'error' : 'all'),
       });
       handleSelectTab('extractions', desiredSub);
       return;
@@ -626,6 +631,9 @@ export const AdminApp: React.FC = () => {
                 canViewHealth={
                   user.isOwner || user.permissions.includes('health.view')
                 }
+                canViewActivity={
+                  user.isOwner || user.permissions.includes('activity.view')
+                }
                 onNavigate={handleNavigate}
               />
             )}
@@ -650,6 +658,7 @@ export const AdminApp: React.FC = () => {
                 }
                 initialPlatformFilter={extractionsFilter.platform}
                 initialErrorCodeFilter={extractionsFilter.errorCode}
+                initialJournalStatus={extractionsFilter.journalStatus}
               />
             )}
 

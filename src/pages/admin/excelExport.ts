@@ -134,12 +134,23 @@ function resolveDaily30(input: WidgetStatsInput | null | undefined): WidgetDaily
   return [...raw].sort((a, b) => a.day.localeCompare(b.day));
 }
 
+export interface SuccessLogExportRow {
+  ts: number;
+  platform: string;
+  content_kind?: string | null;
+  engine_fn?: string | null;
+  engine_stage?: string | null;
+  duration_ms?: number | null;
+  country?: string | null;
+}
+
 /**
- * Builds the 7-sheet structured workbook model strictly from D1 data (always 30 full days).
+ * Builds the 8-sheet structured workbook model strictly from D1 data (always 30 full days).
  */
 export function buildAdminStatsWorkbookData(
   input: WidgetStatsInput | null | undefined,
-  nowDate?: Date
+  nowDate?: Date,
+  successLogs?: ReadonlyArray<SuccessLogExportRow>
 ): AdminStatsWorkbookModel {
   const summary = computeDailyUsageSummary(input);
   const dateStamp =
@@ -585,6 +596,46 @@ export function buildAdminStatsWorkbookData(
     minColWidths: [28, 22, 13, 13, 34],
   };
 
+  // =========================================================================
+  // 8. Feuille "Journal succès" (téléchargements terminés 30j)
+  // =========================================================================
+  const successHeader: ExcelRowSpec = [
+    'Date (UTC)',
+    'Plateforme',
+    'Type',
+    'Moteur',
+    'Étape',
+    'Durée (ms)',
+    'Pays',
+  ];
+  const successRows: ExcelRowSpec[] = [successHeader];
+  const normalizedSuccesses = Array.isArray(successLogs) ? successLogs : [];
+
+  if (normalizedSuccesses.length === 0) {
+    successRows.push(['Aucune donnée']);
+  } else {
+    for (const row of normalizedSuccesses) {
+      const tsNum = Number(row.ts || 0);
+      successRows.push([
+        tsNum > 0 ? dateTimeCell(tsNum) : strCell('—'),
+        strCell(formatPlatformLabel(row.platform)),
+        strCell(row.content_kind || '—'),
+        strCell(row.engine_fn || '—'),
+        strCell(row.engine_stage || '—'),
+        intCell(Math.max(0, Number(row.duration_ms ?? 0))),
+        strCell(row.country || '—'),
+      ]);
+    }
+  }
+
+  const sheetSuccessLog: ExcelSheetSpec = {
+    name: 'Journal succès',
+    rows: successRows,
+    boldRows: [1],
+    autoFilterRef: makeRangeRef(6, successRows.length),
+    minColWidths: [21, 18, 14, 22, 18, 13, 10],
+  };
+
   return {
     filename,
     sheets: [
@@ -595,6 +646,7 @@ export function buildAdminStatsWorkbookData(
       sheetCountries,
       sheetSources,
       sheetFunnel,
+      sheetSuccessLog,
     ],
   };
 }
@@ -750,13 +802,14 @@ export function applyExcelFormatting(
  */
 export async function generateAdminStatsXlsxBuffer(
   input: WidgetStatsInput | null | undefined,
-  nowDate?: Date
+  nowDate?: Date,
+  successLogs?: ReadonlyArray<SuccessLogExportRow>
 ): Promise<{ filename: string; bytes: Uint8Array }> {
   const xlsxModule = await import('xlsx');
   const XLSX = ((xlsxModule as unknown as { default?: typeof xlsxModule }).default ||
     xlsxModule) as typeof xlsxModule;
 
-  const model = buildAdminStatsWorkbookData(input, nowDate);
+  const model = buildAdminStatsWorkbookData(input, nowDate, successLogs);
   const workbook = XLSX.utils.book_new();
   workbook.Props = {
     Title: 'VIDNEX — Statistiques D1 (30 jours)',
@@ -830,9 +883,31 @@ export async function generateAdminStatsXlsxBuffer(
  * Triggers a client-side download of vidnex-stats-YYYY-MM-DD.xlsx.
  */
 export async function downloadAdminStatsExcel(
-  input: WidgetStatsInput | null | undefined
+  input: WidgetStatsInput | null | undefined,
+  successLogs?: ReadonlyArray<SuccessLogExportRow>
 ): Promise<string> {
-  const { filename, bytes } = await generateAdminStatsXlsxBuffer(input);
+  let resolvedSuccessLogs: ReadonlyArray<SuccessLogExportRow> = successLogs || [];
+  if (!successLogs && typeof fetch === 'function') {
+    try {
+      const res = await fetch('/api/admin/success-log?status=success&limit=500&page=1&days=30', {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        if (json?.ok && Array.isArray(json.items)) {
+          resolvedSuccessLogs = json.items;
+        }
+      }
+    } catch {
+      // Non-blocking: still export workbook even if success-log fetch fails
+    }
+  }
+
+  const { filename, bytes } = await generateAdminStatsXlsxBuffer(
+    input,
+    undefined,
+    resolvedSuccessLogs
+  );
   const safeBuffer = new Uint8Array(bytes).buffer;
   const blob = new Blob([safeBuffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

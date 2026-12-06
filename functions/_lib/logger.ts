@@ -212,6 +212,11 @@ export async function purgeOldLogs(
       .bind(cutoffTs)
       .run();
     await db
+      .prepare('DELETE FROM success_log WHERE ts < ?')
+      .bind(cutoffTs)
+      .run()
+      .catch(() => {});
+    await db
       .prepare('DELETE FROM daily_metrics WHERE day < ?')
       .bind(cutoffDay)
       .run();
@@ -231,6 +236,58 @@ export async function purgeOldLogs(
       .run();
   } catch {
     // Échec silencieux non-bloquant
+  }
+}
+
+export interface DownloadSuccessLogEvent {
+  platform: string;
+  contentKind?: string | null;
+  engineFn?: string | null;
+  engineStage?: string | null;
+  durationMs: number;
+  country?: string | null;
+  ts?: number;
+}
+
+/**
+ * Enregistre un téléchargement de fichier réussi dans `success_log`.
+ * Strictement sans IP ni URL. Toute erreur d'écriture est ignorée silencieusement
+ * afin de ne jamais bloquer ou perturber un téléchargement.
+ */
+export async function logDownloadSuccess(
+  env: AdminEnv | undefined,
+  event: DownloadSuccessLogEvent
+): Promise<void> {
+  const db = getDb(env);
+  if (!db) return;
+
+  const ts = event.ts ?? Date.now();
+  const safePlatform = (event.platform || 'unknown').trim().toLowerCase() || 'unknown';
+  const contentKind = sanitizeStageLabel(event.contentKind);
+  const engineFn = sanitizeStageLabel(event.engineFn);
+  const engineStage = sanitizeStageLabel(event.engineStage);
+  const durationMs = Math.max(0, Math.round(Number(event.durationMs) || 0));
+  const rawCountry = String(event.country || '').trim().toUpperCase();
+  const country =
+    /^[A-Z]{2}$/.test(rawCountry) && rawCountry !== 'T1' && rawCountry !== 'XX'
+      ? rawCountry
+      : null;
+
+  try {
+    await db
+      .prepare(
+        `INSERT INTO success_log (ts, platform, content_kind, engine_fn, engine_stage, duration_ms, country)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(ts, safePlatform, contentKind, engineFn, engineStage, durationMs, country)
+      .run();
+
+    // Purge opportuniste sur ~1 % des téléchargements réussis
+    if (Math.random() < 0.01) {
+      await purgeOldLogs(env, ts);
+    }
+  } catch {
+    // Échec d'écriture strictement ignoré : ne bloque jamais le téléchargement
   }
 }
 

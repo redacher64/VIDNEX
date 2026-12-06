@@ -13,7 +13,8 @@ export type AdminPlatformKey =
   | 'linkedin';
 
 export type AdminOverviewPeriod = 'today' | '7d' | '30d';
-export type ExtractionsSubTab = 'plateformes' | 'erreurs' | 'entonnoir';
+export type ExtractionsSubTab = 'plateformes' | 'erreurs' | 'journal' | 'entonnoir';
+export type JournalStatusFilter = 'all' | 'success' | 'error';
 export type PlatformCombinedStatus = 'ok' | 'degraded' | 'critical' | 'idle';
 
 export type AudienceGeoSource = 'd1_humans' | 'cf_raw';
@@ -23,6 +24,7 @@ export interface AdminNavigationTarget {
   subTab?: ExtractionsSubTab;
   platform?: string;
   errorCode?: string;
+  journalStatus?: JournalStatusFilter;
   period?: AdminOverviewPeriod;
 }
 
@@ -101,6 +103,23 @@ export interface ErrorLogRow {
   duration_ms: number | null;
   ip_hash_short?: string;
   ip_hash?: string;
+}
+
+export interface UnifiedJournalRow {
+  id: number;
+  ts: number;
+  platform: string;
+  status: 'success' | 'error';
+  content_kind?: string | null;
+  engine_fn?: string | null;
+  engine_stage?: string | null;
+  duration_ms: number | null;
+  country?: string | null;
+  error_code?: string | null;
+  http_status?: number | null;
+  error_message?: string | null;
+  source_domain?: string | null;
+  ip_hash_short?: string | null;
 }
 
 export interface VisibleErrorLogColumns {
